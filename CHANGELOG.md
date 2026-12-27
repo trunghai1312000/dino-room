@@ -2,6 +2,12 @@
 
 > Lịch sử phiên bản trước khi phát triển DinoRoom được lưu tại `docs/CHANGELOG-upstream.md`.
 
+## 0.1.2
+
+- **Đổi publisher:** Chuyển `publisher` sang `dinosaur13` (ID extension: `dinosaur13.dinoroom`) và cập nhật lệnh mở cài đặt `@ext:dinosaur13.dinoroom`.
+- **Cập nhật icon extension:** Thay `media/icon.png` bằng `branding/dinoroom-round-128.png` (giữ nguyên icon thanh bên `media/icon.svg`).
+- **Tránh cảnh báo sai từ secret scanner:** Tách chuỗi token giả trong `src/test/telegram.test.ts` và `src/test/windows.test.ts` thành nhiều phần ghép lúc chạy test.
+
 ## 0.1.1
 
 - **Tuỳ chọn Trưởng nhóm cho chế độ Đội:** Thêm bộ chọn **Trưởng nhóm** (`Tự chọn` mặc định, `Gemini`, `Claude`, `Codex`) trên thanh công cụ khi ở chế độ Đội.

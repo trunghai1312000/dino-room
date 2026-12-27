@@ -6,7 +6,7 @@
 
 **Phòng chat đa agent ngay trong VS Code / Antigravity** — nơi **Claude Code**, **Codex** và **Antigravity (Gemini)** phối hợp như một đội ngũ kỹ thuật thực thụ, còn bạn là CEO giao việc và ra quyết định.
 
-![Version](https://img.shields.io/badge/version-0.1.1-blue?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.1.2-blue?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)
 ![VS Code](https://img.shields.io/badge/VS%20Code-%5E1.95.0-007ACC?style=flat-square&logo=visualstudiocode&logoColor=white)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555?style=flat-square)

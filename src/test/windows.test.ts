@@ -307,7 +307,10 @@ test('Dot 1.5 branding: DinoRoom metadata, 128x128 PNG icon, verbatim SVG, prese
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   assert.equal(pkg.name, 'dinoroom');
   assert.equal(pkg.displayName, 'DinoRoom');
-  assert.equal(pkg.publisher, 'dinoroom');
+  assert.equal(pkg.publisher, 'dinosaur13');
+  const controllerSrc = readFileSync(join(root, 'src', 'host', 'controller.ts'), 'utf8');
+  assert.ok(controllerSrc.includes('@ext:dinosaur13.dinoroom'), 'controller must open settings for dinosaur13.dinoroom');
+  assert.equal(controllerSrc.includes('@ext:dinoroom.dinoroom'), false, 'stale @ext:dinoroom.dinoroom must be removed');
   assert.equal(pkg.contributes.viewsContainers.activitybar[0].title, 'DinoRoom');
   assert.equal(pkg.contributes.viewsContainers.activitybar[0].id, 'dinoroom');
   assert.equal(pkg.contributes.views.dinoroom[0].name, 'DinoRoom');
@@ -367,7 +370,8 @@ test('Dot 2 Telegram disabled: hidden UI/commands/settings, zero fetch/polling/l
   let fetchCalls = 0;
 
   const secrets = vscode.secretStorage();
-  await secrets.store('dinoroom.telegram.token', '123456789:AAFakeTokenForDisabledTest_abcdefg');
+  const fakeDisabledToken = ['123456789', ':', 'AA', 'FakeTokenForDisabledTest_', 'abcdefg'].join('');
+  await secrets.store('dinoroom.telegram.token', fakeDisabledToken);
   const globalState = vscode.memento();
   await globalState.update('dinoroom.telegram.chat', 42);
   await globalState.update('dinoroom.telegram.bot', 'dinoroom_old_bot');

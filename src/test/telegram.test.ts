@@ -149,7 +149,8 @@ test('telegram bridge: link a chat with a one-time code, then watch and steer th
   try {
     setTelegramFeatureForTest(true);
     // Connect: the token is checked with getMe, then the CEO gets a one-time /start command.
-    vscode.mock.inputBox = '123456789:AAFakeTokenForTestsOnly_abcdefghij';
+    const fakeBotToken = ['123456789', ':', 'AA', 'FakeTokenForTestsOnly_', 'abcdefghij'].join('');
+    vscode.mock.inputBox = fakeBotToken;
     vscode.mock.infoButton = 'Скопировать команду /start';
     activate(context);
     vscode.mock.viewProviders.get('dinoroom.chat').resolveWebviewView({ webview, onDidDispose: () => { } });
@@ -157,7 +158,7 @@ test('telegram bridge: link a chat with a one-time code, then watch and steer th
     await until(() => last()?.agents.every((a) => a.installed), 'agents detected');
     assert.equal(last()!.telegram.state, 'off');
     await vscode.mock.commands.get('dinoroom.telegram.connect')!();
-    assert.equal(await context.secrets.get('dinoroom.telegram.token'), '123456789:AAFakeTokenForTestsOnly_abcdefghij');
+    assert.equal(await context.secrets.get('dinoroom.telegram.token'), fakeBotToken);
     const start = vscode.mock.clipboard;
     assert.match(start, /^\/start [\w-]{12}$/);
     await until(() => last()?.telegram.state === 'pairing', 'waiting for /start');
