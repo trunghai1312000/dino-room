@@ -1,24 +1,17 @@
-# Changelog
+# Nhật ký thay đổi — DinoRoom
 
-## Unreleased
+> Lịch sử phiên bản trước khi phát triển DinoRoom được lưu tại `docs/CHANGELOG-upstream.md`.
 
-- **Telegram.** Connect a bot (**Harness: Connect Telegram**) to see the team's work on your phone and steer it: tasks, @mentions, replies to an agent, the message buttons (retry, review, fix, another iteration…), `/status`, `/stop`, `/mode`, `/model` and more. The chat is linked with a one-time code; the token lives in VS Code's secret storage.
-- **Spent quota no longer stalls the team.** A run that fails with a quota error ("Individual quota reached… Resets in 163h…") marks the agent out of quota until the reset in the message, even when its CLI's `/usage` still shows quota left. Its plan tasks, routed answers, the lead's plan and check, reviews and summaries go to a colleague; brainstorms go on without it; "Retry" becomes "Hand over". Before, every retry went back to the same agent and failed again.
-- **Pin a model to an agent** from its card in the header (or `/model` in Telegram). Agents now know models are chosen by Harness and point the CEO there instead of to the CLI's own settings; the lead can set a model for one plan task.
-- **Gemini answers are no longer marked as failed because of an old error.** In a resumed conversation agy's result describes the whole conversation: once any earlier turn hit an error ("Malformed function call… Retries remaining: 3", "The stream was interrupted…"), every later run reported `status: "ERROR"` with that same old error, even when it answered fine. In one long chat that was 39 "failed" Gemini runs, every one with a full answer, from 3 real errors that agy had already recovered from. Harness now goes by agy's exit code: a run that answered and exited with 0 is a success. A run that really fails exits with 3 and prints `AGY_ERROR`, whose `error_id` names the failed step, so an old error is never reported as this run's. That also means an old "quota reached" can't bench Gemini.
-- When a Gemini run does end without an answer on a broken tool call or a cut stream, Harness resumes the same conversation and lets Gemini carry on, up to two times. Before, this resume also ran after good answers, so Gemini answered up to three times in a row.
-- **Gemini reads the files you point it to in Read only mode.** agy's plan mode denied reading anything outside the project, such as `~/Downloads/prototype.html` named in a task. Folders of the files a message names by full path (`/…`, `~/…`, `file:///…`) are now passed as `--add-dir`, and the conversation keeps them for later turns. Top-level and system folders, the home folder and its dot-folders (`~/.ssh`, `~/.config`) are never added.
-- Gemini runs that resume a conversation showed the whole conversation's tokens (e.g. "62.7M → 273k" for a 19-second run); they now show the run's own.
-- Claude's `/usage` reset times like "1pm" that already passed today now mean tomorrow.
+## 0.1.1
+
+- **Tuỳ chọn Trưởng nhóm cho chế độ Đội:** Thêm bộ chọn **Trưởng nhóm** (`Tự chọn` mặc định, `Gemini`, `Claude`, `Codex`) trên thanh công cụ khi ở chế độ Đội.
+- **Tự chọn lại kèm thông báo:** Khi agent được chọn làm trưởng nhóm chưa cài, đang tắt hoặc hết hạn mức (lỗi hết quota hoặc cửa sổ `>= 97%`), DinoRoom tự động chuyển về cơ chế tự chọn như cũ và thông báo trong chat.
+- **Nhãn Trưởng nhóm:** Hiển thị nhãn **Trưởng nhóm** trên tin kế hoạch (`plan`) và tin kiểm tra (`report`).
+- **Tài liệu & bản dịch:** Viết lại `README.md` và `CHANGELOG.md` bằng tiếng Việt cho DinoRoom, đổi mô tả extension sang tiếng Việt trong `package.nls*.json`, chuyển tài liệu gốc vào `docs/`.
 
 ## 0.1.0
 
-First public release.
-
-- Team chat with Claude Code, Codex and Antigravity (Gemini) through their official CLIs, on your own subscriptions.
-- Routing by complexity and area, with quota-aware agent choice.
-- Team mode with a lead, parallel tasks and autopilot iterations.
-- Brainstorms with a moderator summary, cross-vendor review, "Stronger" reruns.
-- Subscription limits in the header, read from the CLIs without model calls.
-- Read only / Edits / Full access modes; Restricted Mode support.
-- English and Russian interface (`harness.language`).
+- Ra mắt **DinoRoom**, phát triển từ Harness của DimitriyKuschel (MIT), giữ nguyên `LICENSE` và các ID nội bộ.
+- **An toàn & tương thích Windows:** Xử lý `.exe`/`.cmd` trong `resolveBinary`/`spawn`, không dùng `shell: true` với nội dung người dùng, tắt cả tiến trình con khi bấm Dừng; đặt `scope: "application"` cho `dinoroom.agents.*.path`; bỏ `find` khỏi chế độ chỉ đọc của Claude; chặn chạy agent khi chưa mở workspace; đặt mặc định **Chỉ đọc** (`readonly`) và tắt **Tự chạy** (`autopilot = false`).
+- **Giao diện tiếng Việt:** Đặt tiếng Việt làm ngôn ngữ mặc định (`dinoroom.language`), thêm `package.nls.vi.json`, hỗ trợ alias `@tatca`/`@alll`, dùng biến màu `--vscode-*`, tích hợp thành phần SenUI và logo agent.
+- **Tạm ẩn Telegram:** Đóng gói với cờ tắt để xem xét lại quyền **Toàn quyền** từ xa ở bản sau (xem `ROADMAP.md`).

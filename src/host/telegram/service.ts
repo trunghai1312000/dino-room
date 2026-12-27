@@ -7,11 +7,12 @@ import type { TelegramView } from '../../core/types';
 import { t } from '../../i18n';
 import { TelegramApi } from './api';
 import { type BridgeHost, TelegramBridge } from './bridge';
+import { TELEGRAM_FEATURE } from './feature';
 import { Lease, RENEW_MS } from './lease';
 
-const TOKEN_KEY = 'harness.telegram.token';
-const CHAT_KEY = 'harness.telegram.chat';
-const BOT_KEY = 'harness.telegram.bot';
+const TOKEN_KEY = 'dinoroom.telegram.token';
+const CHAT_KEY = 'dinoroom.telegram.chat';
+const BOT_KEY = 'dinoroom.telegram.bot';
 
 /**
  * The VS Code side of the Telegram bot: the token in the secret storage, the linked chat, the
@@ -19,8 +20,8 @@ const BOT_KEY = 'harness.telegram.bot';
  */
 export class TelegramService implements vscode.Disposable {
   private bridge?: TelegramBridge;
-  private readonly lease: Lease;
-  private readonly timer: NodeJS.Timeout;
+  private readonly lease?: Lease;
+  private readonly timer?: NodeJS.Timeout;
   private starting?: Promise<void>;
   /** The other window serving the bot, as of the last lease check (the view asks on every state change). */
   private elsewhere?: string;
@@ -32,6 +33,7 @@ export class TelegramService implements vscode.Disposable {
     /** The view state changed (connected, linked…). */
     private readonly changed: () => void,
   ) {
+    if (!TELEGRAM_FEATURE) return;
     const dir = context.globalStorageUri.fsPath;
     mkdirSync(dir, { recursive: true });
     this.lease = new Lease(join(dir, 'telegram.lock'), vscode.workspace.workspaceFolders?.[0]?.name ?? '—');
@@ -41,6 +43,7 @@ export class TelegramService implements vscode.Disposable {
 
   /** Serves the bot from this window if one is connected and no other window serves it. */
   start(): Promise<void> {
+    if (!TELEGRAM_FEATURE) return Promise.resolve();
     this.starting ??= this.doStart()
       .catch((e) => this.log.error(`telegram: couldn't start: ${e instanceof Error ? e.message : String(e)}`))
       .finally(() => (this.starting = undefined));
@@ -48,11 +51,12 @@ export class TelegramService implements vscode.Disposable {
   }
 
   private async doStart(): Promise<void> {
+    if (!TELEGRAM_FEATURE) return;
     const token = await this.context.secrets.get(TOKEN_KEY);
     if (!token || !this.enabled()) return this.stopBridge(true);
     if (this.bridge) return;
-    if (!this.lease.acquire()) {
-      const elsewhere = this.lease.heldBy();
+    if (!this.lease?.acquire()) {
+      const elsewhere = this.lease?.heldBy();
       if (elsewhere !== this.elsewhere) {
         this.elsewhere = elsewhere;
         this.changed();
@@ -82,16 +86,19 @@ export class TelegramService implements vscode.Disposable {
 
   /** Settings changed: apply them. */
   restart(): void {
+    if (!TELEGRAM_FEATURE) return;
     this.stopBridge(false);
     void this.start();
   }
 
   /** The chat changed: mirror it. */
   notify(): void {
+    if (!TELEGRAM_FEATURE) return;
     this.bridge?.schedule();
   }
 
   view(): TelegramView {
+    if (!TELEGRAM_FEATURE) return { state: 'off' };
     const bot = this.context.globalState.get<string>(BOT_KEY);
     if (!bot) return { state: 'off' };
     if (this.bridge) return { state: this.bridge.paired ? 'on' : 'pairing', bot };
@@ -100,6 +107,7 @@ export class TelegramService implements vscode.Disposable {
 
   /** The "Connect Telegram" command: a token, then a one-time link that ties the CEO's chat to the bot. */
   async connect(): Promise<void> {
+    if (!TELEGRAM_FEATURE) return;
     const s = t().telegram;
     const token = await this.context.secrets.get(TOKEN_KEY);
     if (token && this.botName()) {
@@ -144,6 +152,7 @@ export class TelegramService implements vscode.Disposable {
   }
 
   async disconnect(): Promise<void> {
+    if (!TELEGRAM_FEATURE) return;
     this.stopBridge(true);
     await this.context.secrets.delete(TOKEN_KEY);
     await this.context.globalState.update(CHAT_KEY, undefined);
@@ -155,7 +164,7 @@ export class TelegramService implements vscode.Disposable {
   /** This window serves the bot from now on; the other one notices at its next lease renewal. */
   private async takeOver(): Promise<void> {
     if (this.bridge) return;
-    this.lease.acquire(true);
+    this.lease?.acquire(true);
     await this.start();
   }
 
@@ -173,8 +182,9 @@ export class TelegramService implements vscode.Disposable {
   }
 
   private tick(): void {
+    if (!TELEGRAM_FEATURE) return;
     if (!this.bridge) return void this.start();
-    if (!this.lease.renew()) {
+    if (!this.lease?.renew()) {
       this.log.info('telegram: another window took the bot over');
       this.stopBridge(false);
     }
@@ -186,7 +196,7 @@ export class TelegramService implements vscode.Disposable {
       this.bridge = undefined;
       this.changed();
     }
-    if (release) this.lease.release();
+    if (release) this.lease?.release();
   }
 
   private botName(): string {
@@ -194,15 +204,15 @@ export class TelegramService implements vscode.Disposable {
   }
 
   private enabled(): boolean {
-    return vscode.workspace.getConfiguration('harness').get<boolean>('telegram.enabled', true);
+    return vscode.workspace.getConfiguration('dinoroom').get<boolean>('telegram.enabled', true);
   }
 
   private apiUrl(): string {
-    return vscode.workspace.getConfiguration('harness').get<string>('telegram.apiUrl') || 'https://api.telegram.org';
+    return vscode.workspace.getConfiguration('dinoroom').get<string>('telegram.apiUrl') || 'https://api.telegram.org';
   }
 
   dispose(): void {
-    clearInterval(this.timer);
-    this.stopBridge(true);
+    if (this.timer) clearInterval(this.timer);
+    this.stopBridge(TELEGRAM_FEATURE);
   }
 }

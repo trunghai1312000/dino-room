@@ -20,7 +20,7 @@ export type ToHost =
   | { type: 'openFile'; path: string }
   | { type: 'openLink'; url: string }
   | { type: 'copy'; text: string }
-  | { type: 'command'; command: 'settings' | 'refresh' | 'limits' | 'log' | 'trust' | 'telegram' };
+  | { type: 'command'; command: 'settings' | 'refresh' | 'limits' | 'log' | 'trust' | 'telegram' | 'openFolder' };
 
 /** Extension host → webview. */
 export type ToWebview = { type: 'state'; state: ViewState };

@@ -204,6 +204,7 @@ export class TelegramBridge {
     const s = t().telegram;
     const state = this.deps.host.state();
     if (!state.trusted) return this.reply(s.untrusted);
+    if (!state.workspace) return this.reply(s.noWorkspace);
     const agent = replyTo !== undefined ? this.find(this.origin.get(replyTo))?.agent : undefined;
     const mentions = parseMentions(text);
     const body = agent && !mentions.agents.length && !mentions.all ? `@${agent} ${text}` : text;
@@ -262,6 +263,7 @@ export class TelegramBridge {
     };
     if (run[kind]) {
       if (!state.trusted) return toast(s.untrusted);
+      if (!state.workspace) return toast(s.noWorkspace);
       if (state.running) return toast(s.busy);
       const known = kind === 'd' ? state.conversation.messages.some((m) => m.round === arg) : !!this.find(arg);
       if (!known) return toast(s.otherChat);

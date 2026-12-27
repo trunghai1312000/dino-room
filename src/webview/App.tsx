@@ -7,7 +7,8 @@ import { Composer, type ComposerHandle } from './components/Composer';
 import { EmptyState } from './components/EmptyState';
 import { Header } from './components/Header';
 import { MessageView, RoundHeader } from './components/MessageView';
-import { TrustNotice } from './components/TrustNotice';
+import { StatusStrip } from './components/StatusStrip';
+import { TrustNotice, WorkspaceNotice } from './components/TrustNotice';
 import { post } from './vscode';
 
 export function App() {
@@ -71,6 +72,21 @@ export function App() {
     stick.current = true;
   };
 
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(flashTimer.current), []);
+
+  const jumpToMessage = useCallback((id: string) => {
+    stick.current = false;
+    const target = document.getElementById(`msg-${id}`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target.classList.remove('msg-flash');
+    void target.offsetWidth;
+    target.classList.add('msg-flash');
+    clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => target.classList.remove('msg-flash'), 1200);
+  }, []);
+
   const updatePrefs = useCallback((p: Prefs) => {
     setLocalPrefs(p);
     post({ type: 'prefs', prefs: p });
@@ -90,6 +106,7 @@ export function App() {
   setLocale(state.locale);
   const { messages } = state.conversation;
   const canReview = state.agents.filter((a) => a.installed && a.enabled).length >= 2;
+  const canRun = state.trusted && !!state.workspace;
   const outOfQuota = new Set(state.agents.filter((a) => exhaustedUntil(a.limits)).map((a) => a.id));
 
   return (
@@ -98,7 +115,7 @@ export function App() {
       <div className="messages" ref={scroller} onScroll={onScroll}>
         <div className="messages-inner">
           {messages.length === 0 ? (
-            <EmptyState agents={state.agents} workspace={state.workspace} trusted={state.trusted} onPick={pick} />
+            <EmptyState agents={state.agents} workspace={state.workspace} trusted={canRun} onPick={pick} />
           ) : (
             messages.map((m, i) => {
               const startsRound =
@@ -109,7 +126,7 @@ export function App() {
               return (
                 <div key={m.id} id={`msg-${m.id}`}>
                   {startsRound && <RoundHeader kind={m.kind!} agents={roundAgents} />}
-                  <MessageView message={m} busy={state.running || !state.trusted} canReview={canReview} outOfQuota={outOfQuota} />
+                  <MessageView message={m} busy={state.running || !canRun} canReview={canReview} outOfQuota={outOfQuota} />
                 </div>
               );
             })
@@ -121,7 +138,10 @@ export function App() {
           <i className="codicon codicon-arrow-down" />
         </button>
       )}
-      {state.trusted ? (
+      <StatusStrip messages={messages} onJump={jumpToMessage} />
+      {!state.workspace ? (
+        <WorkspaceNotice />
+      ) : state.trusted ? (
         <Composer ref={composer} prefs={prefs} onPrefs={updatePrefs} agents={state.agents} running={state.running} queue={state.queue} />
       ) : (
         <TrustNotice workspace={state.workspace} />

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fakeCli, fakeCliSeq, fakeReplyCli } from './helpers';
 import { ClaudeAdapter, parseClaudeLimits, parseClaudeUsage } from '../core/agents/claude';
@@ -14,13 +14,16 @@ import { exhaustedUntil, quotaError } from '../core/quota';
 import { Router, effectiveUsage, heuristicAssessment, isSmallTalk, quotaPenalty, shiftTier, type RouteContext, type RouterConfig } from '../core/router';
 import type { AgentEvent, AgentId, AgentLimits, Autonomy } from '../core/types';
 
+const WORK_DIR = mkdtempSync(join(tmpdir(), 'dinoroom-work-'));
+const escRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const pkg = require('../../package.json');
 const props = pkg.contributes.configuration.properties;
 const config: RouterConfig = {
   classifier: 'heuristic',
-  affinity: props['harness.routing.affinity'].default,
-  models: props['harness.models'].default,
-  strengths: props['harness.strengths'].default,
+  affinity: props['dinoroom.routing.affinity'].default,
+  models: props['dinoroom.models'].default,
+  strengths: props['dinoroom.strengths'].default,
 };
 const router = new Router(() => config, {} as never, () => tmpdir());
 const ctx = (limits: Partial<Record<AgentId, AgentLimits>> = {}) => ({ available: ['claude', 'codex'] as AgentId[], limits, busy: new Set<AgentId>() });
@@ -72,57 +75,65 @@ test('i18n: the locale follows the setting or VS Code; prompts, strengths and la
   assert.equal(resolveLocale('auto', 'en-US'), 'en');
   assert.equal(resolveLocale('auto', 'de'), 'en');
   assert.equal(resolveLocale('ru', 'en'), 'ru');
-  assert.equal(resolveLocale(undefined, 'en'), 'en');
+  assert.equal(resolveLocale(undefined, 'en'), 'vi');
 
-  assert.match(teamBrief('codex', '/p'), /^You are Codex, a member/);
-  assert.match(router.roster(ctx()), /- Claude \(agent: "claude"\): architecture and complex .* Subscription limit used: 0%\./);
-  const custom = new Router(() => ({ ...config, strengths: { codex: 'only tests' } }), {} as never, () => tmpdir());
-  assert.match(custom.roster(ctx()), /"codex"\): only tests /);
-  assert.match(custom.roster(ctx()), /"claude"\): architecture and complex/);
-
-  setLocale('ru');
+  setLocale('en');
   try {
+    assert.match(teamBrief('codex', '/p'), /^You are Codex, a member/);
+    assert.match(router.roster(ctx()), /- Claude \(agent: "claude"\): architecture and complex .* Subscription limit used: 0%\./);
+    const custom = new Router(() => ({ ...config, strengths: { codex: 'only tests' } }), {} as never, () => tmpdir());
+    assert.match(custom.roster(ctx()), /"codex"\): only tests /);
+    assert.match(custom.roster(ctx()), /"claude"\): architecture and complex/);
+
+    setLocale('ru');
     assert.match(teamBrief('codex', '/p'), /^Ты — Codex, участник/);
     assert.match(router.roster(ctx()), /архитектура и сложные .* Лимит подписки израсходован на 0%\./);
     assert.equal(heuristicAssessment('').reason, 'эвристика по тексту');
-  } finally {
+
     setLocale('en');
+    assert.equal(heuristicAssessment('').reason, 'text heuristics');
+  } finally {
+    setLocale('vi');
   }
-  assert.equal(heuristicAssessment('').reason, 'text heuristics');
 });
 
 test('team plan: parsed, sanitised, hidden from the chat', () => {
-  const text = [
-    'Подход: бэкенд — Codex.',
-    '```team-plan',
-    JSON.stringify({
-      tasks: [
-        { id: 'a', title: 'API', agent: 'codex', domain: 'code', tier: 'hard', task: 'сделай API', dependsOn: ['b', 'a', 'zzz'] },
-        { id: 'b', agent: 'grok', domain: 'design', task: 'макеты' },
-        { id: 'c', agent: 'claude', task: '' },
+  setLocale('en');
+  try {
+    const text = [
+      'Подход: бэкенд — Codex.',
+      '```team-plan',
+      JSON.stringify({
+        tasks: [
+          { id: 'a', title: 'API', agent: 'codex', domain: 'code', tier: 'hard', task: 'сделай API', dependsOn: ['b', 'a', 'zzz'] },
+          { id: 'b', agent: 'grok', domain: 'design', task: 'макеты' },
+          { id: 'c', agent: 'claude', task: '' },
+        ],
+      }),
+      '```',
+    ].join('\n');
+    const tasks = parsePlan(text, (domain, wanted) => (wanted === 'codex' || wanted === 'claude' ? wanted : domain === 'design' ? 'gemini' : undefined))!;
+    assert.deepEqual(
+      tasks.map((t) => [t.id, t.agent, t.tier, t.dependsOn]),
+      [
+        ['a', 'codex', 'hard', ['b']],
+        ['b', 'gemini', 'standard', []],
       ],
-    }),
-    '```',
-  ].join('\n');
-  const tasks = parsePlan(text, (domain, wanted) => (wanted === 'codex' || wanted === 'claude' ? wanted : domain === 'design' ? 'gemini' : undefined))!;
-  assert.deepEqual(
-    tasks.map((t) => [t.id, t.agent, t.tier, t.dependsOn]),
-    [
-      ['a', 'codex', 'hard', ['b']],
-      ['b', 'gemini', 'standard', []],
-    ],
-  );
-  assert.equal(tasks[1].title, 'Task 2');
-  assert.equal(stripPlanBlock(text), 'Подход: бэкенд — Codex.');
-  assert.equal(stripPlanBlock('План:\n```team-plan\n{"tasks": ['), 'План:');
-  assert.equal(parsePlan('```team-plan\n{oops\n```', () => 'claude'), undefined);
-  assert.equal(parsePlan('без плана', () => 'claude'), undefined);
+    );
+    assert.equal(tasks[1].title, 'Task 2');
+    assert.equal(stripPlanBlock(text), 'Подход: бэкенд — Codex.');
+    assert.equal(stripPlanBlock('План:\n```team-plan\n{"tasks": ['), 'План:');
+    assert.equal(parsePlan('```team-plan\n{oops\n```', () => 'claude'), undefined);
+    assert.equal(parsePlan('без плана', () => 'claude'), undefined);
 
-  const report = 'Итог.\n```team-plan\n{"tasks": []}\n```\n```team-status\n{"status": "blocked", "reason": "нужен доступ к GitLab"}\n```';
-  assert.deepEqual(parseStatus(report), { status: 'blocked', reason: 'нужен доступ к GitLab' });
-  assert.equal(stripPlanBlock(report), 'Итог.');
-  assert.deepEqual(parsePlan(report, () => 'claude'), []);
-  assert.equal(parseStatus('```team-status\n{"status": "maybe"}\n```'), undefined);
+    const report = 'Итог.\n```team-plan\n{"tasks": []}\n```\n```team-status\n{"status": "blocked", "reason": "нужен доступ к GitLab"}\n```';
+    assert.deepEqual(parseStatus(report), { status: 'blocked', reason: 'нужен доступ к GitLab' });
+    assert.equal(stripPlanBlock(report), 'Итог.');
+    assert.deepEqual(parsePlan(report, () => 'claude'), []);
+    assert.equal(parseStatus('```team-status\n{"status": "maybe"}\n```'), undefined);
+  } finally {
+    setLocale('vi');
+  }
 });
 
 test('profile shifts the tier within bounds', () => {
@@ -149,22 +160,22 @@ test('router: affinity first, spent quota shifts work to colleagues', () => {
 test('router: tier maps to model and effort', () => {
   assert.deepEqual(router.modelFor('claude', 'trivial'), { model: 'haiku', effort: 'low' });
   assert.deepEqual(router.modelFor('codex', 'critical'), { model: 'gpt-6-astra', effort: 'high' });
-  assert.deepEqual(router.modelFor('gemini', 'standard'), { model: 'gemini-4-argon-low', effort: 'low' });
+  assert.deepEqual(router.modelFor('gemini', 'standard'), { model: 'gemini-4-neon-low', effort: 'low' });
 });
 
 test('router: a mention keeps the tier of the agent\'s ongoing work', () => {
   const c: RouteContext = { ...ctx(), profile: 'balanced', autonomy: 'auto', recent: '', cwd: '' };
   const followUp = 'ты можешь продолжать свою часть работы или нет?';
-  assert.equal(router.forAgent('gemini', followUp, c).model, 'gemini-3.8-flash-low');
-  assert.equal(router.forAgent('gemini', followUp, c, undefined, 'hard').model, 'gemini-4-argon-medium');
+  assert.equal(router.forAgent('gemini', followUp, c).model, 'gemini-helium-low');
+  assert.equal(router.forAgent('gemini', followUp, c, undefined, 'hard').model, 'gemini-4-neon-medium');
   assert.equal(router.forAgent('gemini', 'спасибо!', c, undefined, 'hard').tier, 'trivial');
-  assert.equal(router.forAgent('gemini', `вопрос критический, ${followUp}`, c, undefined, 'standard').model, 'gemini-4-argon-high');
+  assert.equal(router.forAgent('gemini', `вопрос критический, ${followUp}`, c, undefined, 'standard').model, 'gemini-4-neon-high');
   assert.equal(router.forAgent('gemini', followUp, { ...c, profile: 'max' }).tier, 'standard');
 });
 
 test('discussions and reviews run on strong models', () => {
   assert.equal(discussionTier('как назвать проект?', 'balanced'), 'hard');
-  assert.equal(router.modelFor('gemini', discussionTier('как назвать проект?', 'balanced')).model, 'gemini-4-argon-medium');
+  assert.equal(router.modelFor('gemini', discussionTier('как назвать проект?', 'balanced')).model, 'gemini-4-neon-medium');
   assert.equal(discussionTier('критический выбор архитектуры', 'balanced'), 'critical');
   assert.equal(discussionTier('как назвать проект?', 'max'), 'critical');
   assert.equal(discussionTier('как назвать проект?', 'eco'), 'standard');
@@ -207,8 +218,9 @@ test('quota: reset times in Claude /usage', () => {
 
 test('claude adapter: replays a recorded stream', async () => {
   const events: AgentEvent[] = [];
-  const out = await new ClaudeAdapter(() => fakeCli('claude-stream.jsonl')).run(
-    { prompt: 'x', cwd: '/data/harness', autonomy: 'readonly' },
+  const fixtureCwd = JSON.parse(readFileSync(resolve(__dirname, '../src/test/fixtures/claude-stream.jsonl'), 'utf8').split('\n')[0]).cwd as string;
+  const out = await new ClaudeAdapter(() => fakeCli('claude-stream.jsonl', { replace: [fixtureCwd, WORK_DIR.replace(/\\/g, '/')] })).run(
+    { prompt: 'x', cwd: WORK_DIR, autonomy: 'readonly' },
     (e) => events.push(e),
     new AbortController().signal,
   );
@@ -225,7 +237,7 @@ test('claude adapter: replays a recorded stream', async () => {
 test('codex adapter: replays a recorded stream', async () => {
   const events: AgentEvent[] = [];
   const out = await new CodexAdapter(() => fakeCli('codex-stream.jsonl')).run(
-    { prompt: 'x', cwd: '/data/harness', autonomy: 'readonly', ephemeral: true },
+    { prompt: 'x', cwd: WORK_DIR, autonomy: 'readonly', ephemeral: true },
     (e) => events.push(e),
     new AbortController().signal,
   );
@@ -239,7 +251,7 @@ test('codex adapter: replays a recorded stream', async () => {
 test('gemini (agy) adapter: replays a recorded stream', async () => {
   const events: AgentEvent[] = [];
   const out = await new GeminiAdapter(() => fakeCli('gemini-stream.jsonl')).run(
-    { prompt: 'x', cwd: '/data/harness', autonomy: 'auto', model: 'gemini-3.8-flash-low' },
+    { prompt: 'x', cwd: WORK_DIR, autonomy: 'auto', model: 'gemini-3.8-flash-low' },
     (e) => events.push(e),
     new AbortController().signal,
   );
@@ -286,16 +298,21 @@ test('quota: an agent whose run hit the quota sits out until the reset, whatever
 });
 
 test('models: pins override the tier table; the lead sees models per tier; plans may name a model', () => {
-  const c: RouteContext = { ...ctx(), profile: 'balanced', autonomy: 'auto', recent: '', cwd: '', models: { gemini: 'gemini-3.8-flash-high' } };
-  const pinned = router.forAgent('gemini', 'критическая задача', c);
-  assert.equal(pinned.model, 'gemini-3.8-flash-high');
-  assert.equal(pinned.tier, 'critical');
-  assert.equal(router.forAgent('claude', 'критическая задача', c).model, 'opus');
-  const roster = router.roster({ available: ['claude', 'gemini'], limits: {}, models: c.models });
-  assert.match(roster, /Claude.*trivial → haiku, standard → sonnet, hard → opus, critical → opus/);
-  assert.match(roster, /Gemini.*gemini-3\.8-flash-high for every tier \(pinned by the CEO\)/);
-  const plan = '```team-plan\n{"tasks": [{"id": "a", "agent": "gemini", "task": "x", "model": "gemini-3.8-flash-high"}, {"id": "b", "agent": "gemini", "task": "y", "model": "--yolo"}]}\n```';
-  assert.deepEqual(parsePlan(plan, (_, w) => w as AgentId)!.map((t) => t.model), ['gemini-3.8-flash-high', undefined]);
+  setLocale('en');
+  try {
+    const c: RouteContext = { ...ctx(), profile: 'balanced', autonomy: 'auto', recent: '', cwd: '', models: { gemini: 'gemini-3.8-flash-high' } };
+    const pinned = router.forAgent('gemini', 'критическая задача', c);
+    assert.equal(pinned.model, 'gemini-3.8-flash-high');
+    assert.equal(pinned.tier, 'critical');
+    assert.equal(router.forAgent('claude', 'критическая задача', c).model, 'opus');
+    const roster = router.roster({ available: ['claude', 'gemini'], limits: {}, models: c.models });
+    assert.match(roster, /Claude.*trivial → haiku, standard → sonnet, hard → opus, critical → opus/);
+    assert.match(roster, /Gemini.*gemini-3\.8-flash-high for every tier \(pinned by the CEO\)/);
+    const plan = '```team-plan\n{"tasks": [{"id": "a", "agent": "gemini", "task": "x", "model": "gemini-3.8-flash-high"}, {"id": "b", "agent": "gemini", "task": "y", "model": "--yolo"}]}\n```';
+    assert.deepEqual(parsePlan(plan, (_, w) => w as AgentId)!.map((t) => t.model), ['gemini-3.8-flash-high', undefined]);
+  } finally {
+    setLocale('vi');
+  }
 });
 
 test('models: lists to pin from each CLI', () => {
@@ -312,13 +329,13 @@ test('models: lists to pin from each CLI', () => {
 
 test('gemini (agy) adapter: a resumed conversation reports this run\'s tokens, not the whole conversation\'s', async () => {
   const run = (sessionId?: string) =>
-    new GeminiAdapter(() => fakeCli('gemini-resumed.jsonl')).run({ prompt: 'x', cwd: '/data/harness', autonomy: 'readonly', sessionId }, () => {}, new AbortController().signal);
+    new GeminiAdapter(() => fakeCli('gemini-resumed.jsonl')).run({ prompt: 'x', cwd: WORK_DIR, autonomy: 'readonly', sessionId }, () => {}, new AbortController().signal);
   const resumed = await run('f11ee94a-190a-45c1-9436-ca8bca53ae17');
   assert.ok(resumed.ok, resumed.error);
   assert.deepEqual(resumed.usage, { input: 8672, output: 2, cached: 0 }, 'the result says 16342: both runs of the conversation');
 
   const failed = await new GeminiAdapter(() => fakeCli('gemini-quota.jsonl')).run(
-    { prompt: 'x', cwd: '/data/harness', autonomy: 'auto', sessionId: 'old' },
+    { prompt: 'x', cwd: WORK_DIR, autonomy: 'auto', sessionId: 'old' },
     () => {},
     new AbortController().signal,
   );
@@ -330,7 +347,7 @@ test('gemini (agy) adapter: a resumed conversation reports this run\'s tokens, n
 test('gemini (agy) adapter: a malformed function call resumes the conversation instead of failing the run', async () => {
   const runs: string[] = [];
   const log = { info: (m: string) => m.startsWith('$ ') && runs.push(m), error: () => {} };
-  const run = (bin: string) => new GeminiAdapter(() => bin, log).run({ prompt: 'x', cwd: '/data/harness', autonomy: 'readonly' }, () => {}, new AbortController().signal);
+  const run = (bin: string) => new GeminiAdapter(() => bin, log).run({ prompt: 'x', cwd: WORK_DIR, autonomy: 'readonly' }, () => {}, new AbortController().signal);
 
   const out = await run(fakeCliSeq(['gemini-malformed.jsonl', 'gemini-resumed.jsonl']));
   assert.ok(out.ok, out.error);
@@ -354,7 +371,7 @@ test('gemini (agy) adapter: an old error that agy repeats in the result does not
   const runs: string[] = [];
   const log = { info: (m: string) => m.startsWith('$ ') && runs.push(m), error: () => {} };
   const out = await new GeminiAdapter(() => fakeCliSeq(['gemini-stale-error.jsonl']), log).run(
-    { prompt: 'x', cwd: '/data/harness', autonomy: 'auto', sessionId: '9e2bf144-848b-4fe4-87a5-2666bb4704af' },
+    { prompt: 'x', cwd: WORK_DIR, autonomy: 'auto', sessionId: '9e2bf144-848b-4fe4-87a5-2666bb4704af' },
     () => {},
     new AbortController().signal,
   );
@@ -369,7 +386,7 @@ test('gemini (agy) adapter: a run that ends without an answer on an old error is
   const runs: string[] = [];
   const log = { info: (m: string) => m.startsWith('$ ') && runs.push(m), error: () => {} };
   const run = (bin: string) =>
-    new GeminiAdapter(() => bin, log).run({ prompt: 'x', cwd: '/data/harness', autonomy: 'auto', sessionId: '99572dd6-0dc7-4015-9d24-268783d4cebd' }, () => {}, new AbortController().signal);
+    new GeminiAdapter(() => bin, log).run({ prompt: 'x', cwd: WORK_DIR, autonomy: 'auto', sessionId: '99572dd6-0dc7-4015-9d24-268783d4cebd' }, () => {}, new AbortController().signal);
 
   const out = await run(fakeCliSeq(['gemini-ended-stale.jsonl', 'gemini-resumed.jsonl']));
   assert.ok(out.ok, out.error);
@@ -386,7 +403,7 @@ test('gemini (agy) adapter: a run that ends without an answer on an old error is
 });
 
 test('gemini (agy) adapter: read-only runs may read the files outside the workspace that the prompt names', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'harness-dirs-'));
+  const root = mkdtempSync(join(tmpdir(), 'dinoroom-dirs-'));
   const [ws, out, docs] = ['ws', 'Downloads', 'docs'].map((d) => join(root, d));
   for (const d of [join(ws, 'src'), out, join(docs, 'sub')]) mkdirSync(d, { recursive: true });
   writeFileSync(join(out, 'прототип.html'), '');
@@ -398,10 +415,11 @@ test('gemini (agy) adapter: read-only runs may read the files outside the worksp
   const log = { info: (m: string) => m.startsWith('$ ') && runs.push(m), error: () => {} };
   const gemini = new GeminiAdapter(() => fakeCli('gemini-stream.jsonl'), log);
   const run = (p: string, autonomy: Autonomy, sessionId?: string) => gemini.run({ prompt: p, cwd: ws, autonomy, sessionId }, () => {}, new AbortController().signal);
+  const logged = (p: string) => escRx(/[\s"'$`\\]/.test(p) ? JSON.stringify(p) : p);
   const first = await run(prompt, 'readonly');
-  assert.match(runs[0], new RegExp(`--add-dir ${out} --add-dir ${docs}`));
+  assert.match(runs[0], new RegExp(`--add-dir ${logged(out)} --add-dir ${logged(docs)}`));
   await run('а теперь сравни со скриншотами', 'readonly', first.sessionId);
-  assert.match(runs[1], new RegExp(`--add-dir ${out}`), 'the conversation remembers the folders');
+  assert.match(runs[1], new RegExp(`--add-dir ${logged(out)}`), 'the conversation remembers the folders');
   await run(prompt, 'auto');
   assert.doesNotMatch(runs[2], /--add-dir/, 'the sandbox stays as it is');
 });

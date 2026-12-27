@@ -10,3 +10,5 @@
 !dist/webview.js
 !dist/webview.css
 !dist/codicon.ttf
+!src/webview/vendor/senui/LICENSE
+!src/webview/vendor/vnlogos/LICENSE

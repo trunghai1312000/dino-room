@@ -5,7 +5,10 @@ function sampleState(empty) {
   const reset5h = Math.floor(Date.now() / 1000) + 2 * 3600;
   const resetWeek = Math.floor(Date.now() / 1000) + 4 * 86400;
   const text = (s) => ({ type: 'text', text: s });
-  const tool = (id, name, detail, status = 'ok') => ({ type: 'tool', id, name, detail, status });
+  const tool = (id, name, detail, status = 'ok') => {
+    const start = t0 + 12_000;
+    return { type: 'tool', id, name, detail, status, startedAt: start, endedAt: status === 'running' ? undefined : start + 420 + (id.charCodeAt(1) % 7) * 280 };
+  };
 
   const messages = [
     { id: 'u1', role: 'user', status: 'done', createdAt: at(0), parts: [text('Добавь в API healthcheck-эндпоинт и покрой его тестами')] },
@@ -13,6 +16,15 @@ function sampleState(empty) {
       id: 'a1', role: 'agent', agent: 'codex', kind: 'answer', replyTo: 'u1', status: 'done', createdAt: at(0.1), endedAt: at(1.6),
       route: { agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium', tier: 'standard', domain: 'code', autonomy: 'auto', via: 'llm', reason: 'небольшая фича в бэкенде с тестами' },
       usage: { input: 48210, output: 2310, cached: 30500 },
+      diffs: [
+        {
+          path: 'src/routes/health.ts',
+          before: "import { Router } from 'express';\n\nexport const router = Router();\n",
+          after: "import { Router } from 'express';\n\nexport const router = Router();\n\nrouter.get('/health', (_req, res) => {\n  res.json({ status: 'ok', version: '0.1.0' });\n});\n",
+          added: 4,
+          removed: 0,
+        },
+      ],
       parts: [
         tool('t1', 'Shell', "/bin/bash -lc 'rg -n \"router\" src | head'"),
         tool('t2', 'Edit', 'src/routes/health.ts'),
@@ -71,15 +83,19 @@ function sampleState(empty) {
       parts: [],
       error: 'You have hit your usage limit. Try again in 42 minutes.',
     },
+    {
+      id: 'rt1', role: 'agent', agent: 'gemini', kind: 'answer', replyTo: 'u3', status: 'routing', createdAt: Date.now() - 8_000,
+      parts: [],
+    },
   ];
 
   // ?team=1: a team run in progress (plan card, parallel tasks).
   const teamMode = new URLSearchParams(location.search).has('team');
   const plan = [
     { id: 't1', title: 'API задач и проектов на Go', agent: 'codex', domain: 'code', tier: 'hard', scope: 'backend/', dependsOn: [], status: 'done', messageId: 'k1', task: '' },
-    { id: 't2', title: 'Макеты доски, списка и диаграммы Ганта', agent: 'gemini', domain: 'design', tier: 'standard', scope: 'design/', dependsOn: [], status: 'running', messageId: 'k2', task: '' },
+    { id: 't2', title: 'Макеты доски, списка и диаграммы Ганта', agent: 'gemini', domain: 'design', tier: 'standard', scope: 'design/', dependsOn: [], status: 'running', startedAt: Date.now() - 85_000, messageId: 'k2', task: '' },
     { id: 't3', title: 'Nuxt: список задач и канбан поверх API', agent: 'claude', domain: 'frontend', tier: 'standard', scope: 'frontend/', dependsOn: ['t1', 't2'], status: 'pending', task: '' },
-    { id: 't4', title: 'Docker Compose и CI в GitLab', agent: 'codex', domain: 'code', tier: 'standard', scope: 'deploy/, .gitlab-ci.yml', dependsOn: ['t1'], status: 'running', messageId: 'k3', task: '' },
+    { id: 't4', title: 'Docker Compose и CI в GitLab', agent: 'codex', domain: 'code', tier: 'standard', scope: 'deploy/, .gitlab-ci.yml', dependsOn: ['t1'], status: 'running', startedAt: Date.now() - 42_000, messageId: 'k3', task: '' },
   ];
   const teamMessages = [
     { id: 'tu', role: 'user', status: 'done', createdAt: at(0), parts: [text('Можете начинать, роли распределите сами')] },
@@ -149,11 +165,11 @@ function sampleState(empty) {
     ],
     running: !empty,
     queue: empty ? [] : ['Потом обнови README: раздел про мониторинг'],
-    prefs: { mode: teamMode ? 'team' : 'auto', profile: 'balanced', autonomy: 'auto', autopilot: true, models: quota ? {} : { gemini: 'gemini-3.8-flash-high' } },
+    prefs: { mode: teamMode ? 'team' : 'auto', profile: 'balanced', autonomy: 'auto', autopilot: true, teamLead: 'auto', models: quota ? {} : { gemini: 'gemini-3.8-flash-high' } },
     workspace: 'my-service',
     trusted: !new URLSearchParams(location.search).has('untrusted'),
-    // The sample chat is in Russian; ?lang=en switches the UI around it.
-    locale: new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'ru',
-    telegram: { state: 'on', bot: 'my_harness_bot' },
+    // Default to Vietnamese; ?lang=en or ?lang=ru switches the UI.
+    locale: ['en', 'ru', 'vi'].includes(new URLSearchParams(location.search).get('lang')) ? new URLSearchParams(location.search).get('lang') : 'vi',
+    telegram: { state: 'on', bot: 'my_dinoroom_bot' },
   };
 }

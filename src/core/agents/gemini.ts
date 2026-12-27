@@ -9,7 +9,11 @@ import { shortPath } from './claude';
 
 /** Linux caps a single argv string at 128 KiB, and `agy -p` only takes the prompt as an argument. */
 const MAX_PROMPT_BYTES = 120_000;
-const EFFORT_IN_SLUG = /-(low|medium|high)$/;
+/** Windows CreateProcessW caps the entire command line at 32,767 chars; fall back to stdin well before that. */
+export const WIN32_MAX_ARGV_CHARS = 16_000;
+const STDIN_PROMPT_INSTRUCTION = 'Follow the instructions provided on stdin.';
+const EFFORT_IN_SLUG = /-(low|medium|high|xhigh)$/;
+const NO_EFFORT_SLUG = /^gemini-.*orchestrator/i;
 /**
  * Broken model output (an empty function call, an empty reply) or a cut stream. agy's agent loop usually
  * recovers by itself; when a run still ends on one without an answer, we resume the conversation.
@@ -26,6 +30,8 @@ export class GeminiAdapter implements AgentAdapter {
   readonly id = 'gemini' as const;
   /** Folders outside the workspace that a conversation's prompts named: later turns may go back to them. */
   private readonly extraDirs = new Map<string, string[]>();
+  /** Latest model catalog returned by `agy models`, used to avoid stale defaults and unsupported `--effort`. */
+  private knownModels: string[] = [];
 
   constructor(
     private readonly binary: () => string,
@@ -51,9 +57,13 @@ export class GeminiAdapter implements AgentAdapter {
     // `echo > file` in the workspace). Plan mode also nudges the agent towards plan artifacts, hence the hint.
     const hint = autonomy === 'readonly' ? prompts().readonlyGemini : '';
     const flags = ['--output-format', 'stream-json'];
-    if (req.model) flags.push('--model', req.model);
-    // Antigravity model slugs carry the effort ("gemini-4-argon-high"); only pass --effort for bare slugs.
-    if (req.effort && !(req.model && EFFORT_IN_SLUG.test(req.model))) flags.push('--effort', req.effort);
+    const model = resolveAgyModel(req.model, req.effort, this.knownModels);
+    if (model && model !== req.model) {
+      this.log.info(`agy: model "${req.model}" is not in \`agy models\`, using "${model}"`);
+      onEvent({ kind: 'model', model });
+    }
+    if (model) flags.push('--model', model);
+    if (shouldPassAgyEffort(model, req.effort, this.knownModels)) flags.push('--effort', req.effort!);
     if (req.jsonSchema) flags.push('--json-schema', JSON.stringify(req.jsonSchema));
 
     // Print mode can't ask for permission: anything that would prompt is denied.
@@ -71,8 +81,8 @@ export class GeminiAdapter implements AgentAdapter {
     const once = (prompt: string, conversation?: string) => {
       s.result = undefined;
       s.firstStep = undefined;
-      const args = ['-p', fitPrompt(prompt), ...flags, ...(conversation ? ['--conversation', conversation] : [])];
-      return runJsonl(path, args, { cwd: req.cwd, signal, log: this.log }, (line) => s.handle(tryParseJson(line)));
+      const { args, stdin } = buildAgyInvocation(prompt, flags, conversation);
+      return runJsonl(path, args, { cwd: req.cwd, stdin, signal, log: this.log }, (line) => s.handle(tryParseJson(line)));
     };
     let res = await once(brief + req.prompt + hint, req.sessionId);
     // Text, tools and tokens of every attempt add up to one reply.
@@ -104,7 +114,8 @@ export class GeminiAdapter implements AgentAdapter {
   async listModels(): Promise<string[]> {
     const path = await resolveBinary(this.binary());
     if (!path) return [];
-    return parseAgyModels(await runText(path, ['models'], 30_000));
+    this.knownModels = parseAgyModels(await runText(path, ['models'], 30_000));
+    return this.knownModels;
   }
 }
 
@@ -114,9 +125,13 @@ export class GeminiAdapter implements AgentAdapter {
  */
 export function outsideDirs(text: string, cwd: string): string[] {
   const dirs: string[] = [];
-  for (const m of text.matchAll(/(?<![\w.:/~-])(?:file:\/\/)?(~?\/[^\s"'`<>()[\]{}|*]+)/g)) {
+  const pattern = /(?<![\w.:/~\\-])(?:file:\/\/\/?(?=[A-Za-z]:[/\\]|\/)|file:\/\/)?(~?\/[^\s"'`<>()[\]{}|*]+|[A-Za-z]:[/\\][^\s"'`<>()[\]{}|*]+)/g;
+  for (const m of text.matchAll(pattern)) {
     const raw = m[1].replace(/[.,;:!?]+$/, '');
-    const path = resolve(raw.startsWith('~') ? join(homedir(), raw.slice(1)) : raw);
+    const expanded = raw.startsWith('~') ? join(homedir(), raw.slice(1)) : raw;
+    // Strip leading slash on file:///C:/... matched as "/C:/..." on Windows.
+    const cleaned = process.platform === 'win32' && /^\/[A-Za-z]:[/\\]/.test(expanded) ? expanded.slice(1) : expanded;
+    const path = resolve(cleaned);
     if (isInside(path, cwd)) continue;
     try {
       const dir = statSync(path).isDirectory() ? path : dirname(path);
@@ -128,11 +143,17 @@ export function outsideDirs(text: string, cwd: string): string[] {
   return outermost(dirs);
 }
 
-/** "/etc", the home folder and its parents, dot-folders in it (~/.ssh, ~/.config), system trees. */
+/** "/etc", drive roots ("C:\\"), the home folder and its parents, dot-folders in it (~/.ssh, ~/.config), system trees. */
 function tooBroad(dir: string): boolean {
   const home = homedir();
-  if (dir.split('/').filter(Boolean).length < 2 || isInside(home, dir)) return true;
+  const parts = dir.split(/[\\/]+/).filter(Boolean);
+  // Require at least two segments beyond a root (e.g. "/tmp/x" or "C:/Users/me/dir").
+  if (parts.length < 2 || isInside(home, dir)) return true;
   if (isInside(dir, home) && relative(home, dir).startsWith('.')) return true;
+  if (process.platform === 'win32') {
+    const winDir = process.env.SystemRoot || 'C:\\Windows';
+    if (isInside(dir, winDir)) return true;
+  }
   return ['/dev', '/proc', '/sys', '/run'].some((d) => isInside(dir, d));
 }
 
@@ -149,9 +170,52 @@ function isInside(path: string, dir: string): boolean {
 
 export function parseAgyModels(out: string): string[] {
   return out
-    .split('\n')
-    .map((l) => l.split('\t')[0].trim())
+    .split(/\r?\n/)
+    .map((l) => l.trim().split(/\s+/)[0] ?? '')
     .filter((slug) => /^gemini-[\w.-]+$/.test(slug));
+}
+
+/**
+ * Antigravity models either encode effort in the slug (`-low`/`-medium`/`-high`/`-xhigh`)
+ * or reject `--effort` outright (e.g. `gemini-pro-orchestrator*` or any concrete slug
+ * listed verbatim by `agy models`). Only pass `--effort` for unrecognized bare family aliases.
+ */
+export function shouldPassAgyEffort(
+  model: string | undefined,
+  effort: string | undefined,
+  knownModels?: readonly string[],
+): boolean {
+  if (!effort || !model) return false;
+  if (EFFORT_IN_SLUG.test(model) || NO_EFFORT_SLUG.test(model)) return false;
+  if (knownModels?.includes(model)) return false;
+  return true;
+}
+
+/**
+ * Resolves a configured/requested Gemini model against the live `agy models` catalog.
+ * When `agy` renames models or the user's plan lacks a default family (e.g. Neon on Free,
+ * Argon outside Enterprise), maps cleanly to an available model of matching effort.
+ */
+export function resolveAgyModel(
+  requested: string | undefined,
+  effort: string | undefined,
+  knownModels: readonly string[],
+): string | undefined {
+  if (!requested || !knownModels.length || knownModels.includes(requested)) return requested;
+  const desired = EFFORT_IN_SLUG.exec(requested)?.[1] ?? (effort && /^(low|medium|high|xhigh)$/.test(effort) ? effort : 'medium');
+  const fast = /flash|helium|lite/i.test(requested);
+  const families = fast
+    ? ['gemini-helium', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon']
+    : ['gemini-4-neon', 'gemini-4-carbon', 'gemini-helium', 'gemini-4-hydrogen'];
+  const levels = [...new Set([desired, 'medium', 'low', 'high', 'xhigh'])];
+  for (const fam of families) {
+    for (const lvl of levels) {
+      const candidate = `${fam}-${lvl}`;
+      if (knownModels.includes(candidate)) return candidate;
+    }
+  }
+  const nonOrch = knownModels.filter((m) => !NO_EFFORT_SLUG.test(m));
+  return nonOrch.find((m) => m.endsWith(`-${desired}`)) ?? nonOrch[0] ?? knownModels[0];
 }
 
 /**
@@ -314,6 +378,25 @@ function describe(params: any, cwd: string): string | undefined {
   const cmd = params.CommandLine ?? params.Command ?? params.Query ?? params.Url ?? params.Pattern;
   if (typeof cmd === 'string') return truncate(cmd, 140);
   return truncate(JSON.stringify(params), 140);
+}
+
+/**
+ * Builds `agy` arguments and optional stdin payload.
+ * On Windows, prompts exceeding `WIN32_MAX_ARGV_CHARS` are piped via stdin to stay safely under CreateProcessW's 32,767-char limit.
+ */
+export function buildAgyInvocation(
+  prompt: string,
+  flags: string[],
+  conversation?: string,
+  platform = process.platform,
+): { args: string[]; stdin?: string } {
+  const conv = conversation ? ['--conversation', conversation] : [];
+  const fitted = fitPrompt(prompt);
+  const estimated = fitted.length + flags.reduce((n, f) => n + f.length + 3, 0) + (conversation ? conversation.length + 20 : 0);
+  if (platform === 'win32' && estimated > WIN32_MAX_ARGV_CHARS) {
+    return { args: ['-p', STDIN_PROMPT_INSTRUCTION, ...flags, ...conv], stdin: fitted };
+  }
+  return { args: ['-p', fitted, ...flags, ...conv] };
 }
 
 function fitPrompt(prompt: string): string {

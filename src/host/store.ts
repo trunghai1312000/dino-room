@@ -7,8 +7,8 @@ interface IndexEntry {
   updatedAt: number;
 }
 
-const INDEX_KEY = 'harness.conversations';
-const LAST_KEY = 'harness.lastConversation';
+const INDEX_KEY = 'dinoroom.conversations';
+const LAST_KEY = 'dinoroom.lastConversation';
 const MAX_HISTORY = 100;
 
 /** Conversations as JSON files in the workspace storage; the index lives in workspaceState. */

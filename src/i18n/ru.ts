@@ -42,9 +42,10 @@ export const ru: Strings = {
     clickForMenu: 'Нажмите: модель, лимиты',
     outOfQuota: 'лимит исчерпан',
     pinned: (model) => `Закреплена модель: ${model}`,
+    quotaMenuTitle: 'Лимиты подписки',
     modelMenu: 'Модель',
     modelAuto: 'Авто',
-    modelAutoHint: 'По сложности задачи (harness.models)',
+    modelAutoHint: 'По сложности задачи (dinoroom.models)',
     backToWork: 'Лимит снова есть',
     backToWorkHint: (reset) => `Вернуть агента в работу сейчас (отмечен как исчерпавший лимит, ${reset})`,
     refreshLimits: 'Обновить лимиты',
@@ -79,6 +80,11 @@ export const ru: Strings = {
     title: (workspace) => `Папка ${workspace ? `«${workspace}» ` : ''}открыта в ограниченном режиме`,
     body: 'Агенты запускают команды и правят файлы, поэтому VS Code разрешает им работать только в доверенных папках.',
     button: 'Доверять папке',
+  },
+  noWorkspace: {
+    title: 'Папка проекта не открыта',
+    body: 'Откройте папку проекта перед запуском агентов, чтобы они не работали в домашней директории.',
+    button: 'Открыть папку',
   },
 
   scrollDown: 'К последнему сообщению',
@@ -117,6 +123,9 @@ export const ru: Strings = {
     autopilotOn:
       'Автопилот включён: команда работает итерациями «план → задачи → проверка», пока лид не признает цель достигнутой или ему не понадобится ваше решение',
     autopilotOff: 'Автопилот выключен: после проверки лид ждёт вашего решения',
+    teamLead: 'Лид команды',
+    teamLeadAuto: { label: 'Авто', title: 'Автоматически выбрать лучшего планировщика лидом' },
+    teamLeadFallbackHint: (status) => `${status} — выберется автоматически`,
     profile: 'Расход лимитов',
     access: 'Что агентам можно делать в проекте',
   },
@@ -159,6 +168,7 @@ export const ru: Strings = {
     },
     autonomy: { readonly: 'только чтение', auto: 'правки', full: 'полный доступ' },
     router: 'Роутер',
+    leadBadge: 'Лид',
     routing: 'Подбираю исполнителя, модель и effort…',
     assigning: 'Распределяю задачи',
     summing: 'Подвожу итог',
@@ -180,6 +190,19 @@ export const ru: Strings = {
     tierTask: (tier) => `${tier} задача`,
     tools: (n) => `${n} ${plural(n, 'действие', 'действия', 'действий')}`,
     toolsFailed: (n) => `${n} с ошибкой`,
+    toolStatus: { pending: 'Ожидает', running: 'Выполняется', done: 'Готово', error: 'Ошибка' },
+    runBoard: {
+      running: 'В работе',
+      wait: 'Нужен вы',
+      done: 'Готово',
+      failed: 'Ошибка',
+      scheduled: 'Ожидает',
+      paused: 'Остановлено',
+      all: 'Все',
+      needs: 'Нужен вы',
+      none: 'Ничего не ждёт решения.',
+      runs: 'Задачи',
+    },
     teamTasks: 'Задачи команды',
     after: (tasks) => `после ${tasks}`,
     goToTask: 'Перейти к выполнению',
@@ -195,6 +218,22 @@ export const ru: Strings = {
     },
     tokens: 'Токены: вход (вместе с кэшем) / выход',
     copyAnswer: 'Копировать ответ',
+    diff: {
+      filesChanged: (n: number) => `Изменено файлов: ${n}`,
+      copy: 'Копировать',
+      copied: 'Скопировано',
+      showUnchanged: (n: number) => `Показать ${n} без изменений`,
+      changesIn: (file?: string) => (file ? `Изменения в ${file}` : 'Изменения'),
+      openFile: 'Открыть файл',
+    },
+  },
+
+  statusStrip: {
+    needsYou: 'нужен вы',
+    needsYouCount: (n: number) => `нужен вы (${n})`,
+    jumpRunning: (name: string) => `Перейти к активному ходу: ${name}`,
+    jumpAttention: 'Перейти к вопросу или ошибке',
+    routing: 'Роутер',
   },
 
   host: {
@@ -205,8 +244,8 @@ export const ru: Strings = {
   },
 
   notices: {
-    noAgents: 'Нет доступных агентов. Проверьте, что CLI установлены и включены в настройках Harness.',
-    routerNoAgents: 'Нет доступных агентов: проверьте установку CLI и настройки Harness.',
+    noAgents: 'Нет доступных агентов. Проверьте, что CLI установлены и включены в настройках DinoRoom.',
+    routerNoAgents: 'Нет доступных агентов: проверьте установку CLI и настройки DinoRoom.',
     unavailable: (agents) => `Недоступны: ${agents} — пропускаю.`,
     reviewNeedsSecond: 'Для ревью нужен второй доступный агент.',
     planUnparsed: (isPlan) =>
@@ -228,6 +267,11 @@ export const ru: Strings = {
     noTakeover: (from, reset) => `У ${from} кончился лимит подписки (${reset}), а у остальных агентов лимитов тоже нет.`,
     reassigned: (task, from, reset, to) => `«${task}»: у ${from} кончился лимит (${reset}) — задачу берёт ${to}.`,
     sittingOut: (agents) => `Без лимита, пропускают: ${agents}.`,
+    leadFallbackNotInstalled: (from, to) => `Выбранный лид (${from}) не установлен — выбран ${to}.`,
+    leadFallbackDisabled: (from, to) => `Выбранный лид (${from}) выключен — выбран ${to}.`,
+    leadFallbackQuota: (from, reset, to) =>
+      `У выбранного лида (${from}) кончился лимит${reset ? ` (${reset})` : ''} — выбран ${to}.`,
+    leadFallbackUnavailable: (from, to) => `Выбранный лид (${from}) не участвует в этом запуске — выбран ${to}.`,
   },
 
   reasons: {
@@ -265,7 +309,7 @@ export const ru: Strings = {
       help: 'Справка',
     },
     help: [
-      'Пишите задачу сюда — как в чате Harness: <code>@claude</code>, <code>@codex</code>, <code>@gemini</code> — обратиться к агенту напрямую, <code>@all</code> — брейншторм.',
+      'Пишите задачу сюда — как в чате DinoRoom: <code>@claude</code>, <code>@codex</code>, <code>@gemini</code> — обратиться к агенту напрямую, <code>@all</code> — брейншторм.',
       'Ответьте (reply) на сообщение агента — продолжите разговор именно с ним.',
       'Кнопки под ответами делают то же, что в VS Code: повтор, ревью, исправления, ещё итерация.',
       '',
@@ -275,9 +319,10 @@ export const ru: Strings = {
       '/mode · /profile · /access · /autopilot — настройки',
       '/model — закрепить модель за агентом',
     ].join('\n'),
-    paired: (workspace) => `✅ Telegram подключён к Harness · <b>${workspace}</b>.`,
-    stale: '⏭ Это сообщение пришло, пока Harness был недоступен, — не выполняю. Отправьте ещё раз, если актуально.',
+    paired: (workspace) => `✅ Telegram подключён к DinoRoom · <b>${workspace}</b>.`,
+    stale: '⏭ Это сообщение пришло, пока DinoRoom был недоступен, — не выполняю. Отправьте ещё раз, если актуально.',
     untrusted: 'Папка открыта в ограниченном режиме: агенты не запускаются, пока вы не доверите её в VS Code.',
+    noWorkspace: 'В VS Code не открыта папка проекта: откройте её перед запуском агентов.',
     queued: (n) => `📥 В очереди (${n}). Команда возьмётся, когда освободится.`,
     stopped: '⏹ Остановлено.',
     busy: 'Команда занята. Дождитесь или /stop.',
@@ -310,7 +355,7 @@ export const ru: Strings = {
     unknownAgent: 'Агенты: claude, codex, gemini.',
     unknownModel: (agent, models) => `У ${agent} нет такой модели. Доступны: ${models}`,
     quotaBack: (agent) => `${agent} снова в работе`,
-    statusTitle: (workspace) => `🧭 <b>Harness</b> · ${workspace}`,
+    statusTitle: (workspace) => `🧭 <b>DinoRoom</b> · ${workspace}`,
     chatLine: (title, n) => `Чат: «${title}» · сообщений: ${n}`,
     agentsTitle: 'Агенты:',
     agentIdle: 'свободен',

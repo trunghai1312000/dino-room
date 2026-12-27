@@ -1,5 +1,4 @@
 import { mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import * as vscode from 'vscode';
 import { ClaudeAdapter } from '../core/agents/claude';
@@ -25,11 +24,12 @@ import type { ToHost, ToWebview } from '../protocol';
 import { ConversationStore } from './store';
 import { renderHtml } from './html';
 import { TelegramService } from './telegram/service';
+import { TELEGRAM_FEATURE } from './telegram/feature';
 
-const DEFAULT_PREFS: Prefs = { mode: 'auto', profile: 'balanced', autonomy: 'auto', autopilot: true };
+export const DEFAULT_PREFS: Prefs = { mode: 'auto', profile: 'balanced', autonomy: 'readonly', autopilot: false, teamLead: 'auto' };
 /** Messages that start CLI runs; ignored in Restricted Mode. */
 const RUNS_AGENTS = new Set<ToHost['type']>(['send', 'review', 'fix', 'rerun', 'debate', 'continueTeam']);
-/** Quotas go stale when the CLIs are also used outside Harness, so they are re-read now and then (no model calls). */
+/** Quotas go stale when the CLIs are also used outside DinoRoom, so they are re-read now and then (no model calls). */
 const LIMITS_POLL_MS = 5 * 60_000;
 const LIMITS_MIN_GAP_MS = 60_000;
 
@@ -58,7 +58,7 @@ export class Controller implements vscode.Disposable {
     private readonly log: vscode.LogOutputChannel,
   ) {
     const logger: Logger = { info: (m) => log.info(m), error: (m) => log.error(m) };
-    const cfg = () => vscode.workspace.getConfiguration('harness');
+    const cfg = () => vscode.workspace.getConfiguration('dinoroom');
     applyLocale();
     this.adapters = {
       claude: new ClaudeAdapter(() => cfg().get('agents.claude.path') || 'claude', logger, () => cfg().get('agents.claude.chrome', false)),
@@ -71,8 +71,8 @@ export class Controller implements vscode.Disposable {
     const router = new Router(() => this.routerConfig(), this.adapters, () => scratch);
 
     this.store = new ConversationStore(context);
-    this.limits = context.globalState.get('harness.limits', {});
-    this.prefs = { ...DEFAULT_PREFS, ...context.globalState.get<Partial<Prefs>>('harness.prefs', {}) };
+    this.limits = context.globalState.get('dinoroom.limits', {});
+    this.prefs = { ...DEFAULT_PREFS, ...context.globalState.get<Partial<Prefs>>('dinoroom.prefs', {}) };
 
     this.orch = new Orchestrator({
       adapters: this.adapters,
@@ -80,6 +80,7 @@ export class Controller implements vscode.Disposable {
       log: logger,
       cwd: () => this.cwd(),
       available: () => this.available(),
+      installed: (agent) => !!this.statuses[agent]?.installed,
       limits: () => this.limits,
       onLimits: (agent, limits) => this.updateLimits(agent, limits),
       onExhausted: (agent, exhausted) => this.setExhausted(agent, exhausted),
@@ -89,8 +90,8 @@ export class Controller implements vscode.Disposable {
       },
       onChange: () => this.scheduleEmit(),
       onSettled: (conv) => this.onSettled(conv),
-      maxIterations: () => vscode.workspace.getConfiguration('harness').get<number>('team.maxIterations', 5),
-      maxHandoffs: () => vscode.workspace.getConfiguration('harness').get<number>('team.maxHandoffs', 6),
+      maxIterations: () => vscode.workspace.getConfiguration('dinoroom').get<number>('team.maxIterations', 5),
+      maxHandoffs: () => vscode.workspace.getConfiguration('dinoroom').get<number>('team.maxHandoffs', 6),
       hasQueued: () => this.queue.length > 0,
     });
 
@@ -98,12 +99,12 @@ export class Controller implements vscode.Disposable {
     this.telegram = new TelegramService(context, logger, { state: () => this.viewState(), post: (m) => this.handle(m) }, () => this.scheduleEmit());
 
     this.pollTimer = setInterval(() => {
-      if (this.webviews.size || this.telegram.view().state === 'on') void this.refreshLimits();
+      if (this.webviews.size || (TELEGRAM_FEATURE && this.telegram.view().state === 'on')) void this.refreshLimits();
     }, LIMITS_POLL_MS);
     this.pollTimer.unref?.();
 
     this.statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-    this.statusItem.command = 'harness.chat.focus';
+    this.statusItem.command = 'dinoroom.chat.focus';
     this.updateStatusItem();
     this.statusItem.show();
 
@@ -111,13 +112,14 @@ export class Controller implements vscode.Disposable {
       this.statusItem,
       this.telegram,
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration('harness.language')) applyLocale();
-        if (e.affectsConfiguration('harness.telegram')) this.telegram.restart();
-        if (e.affectsConfiguration('harness.agents')) void this.refreshAgents();
-        else if (e.affectsConfiguration('harness')) this.scheduleEmit();
+        if (e.affectsConfiguration('dinoroom.language')) applyLocale();
+        if (TELEGRAM_FEATURE && e.affectsConfiguration('dinoroom.telegram')) this.telegram.restart();
+        if (e.affectsConfiguration('dinoroom.agents')) void this.refreshAgents();
+        else if (e.affectsConfiguration('dinoroom')) this.scheduleEmit();
       }),
       // Agent paths are restricted settings: workspace values only apply once the folder is trusted.
       vscode.workspace.onDidGrantWorkspaceTrust(() => void this.refreshAgents()),
+      ...(vscode.workspace.onDidChangeWorkspaceFolders ? [vscode.workspace.onDidChangeWorkspaceFolders(() => this.scheduleEmit())] : []),
     );
   }
 
@@ -152,9 +154,12 @@ export class Controller implements vscode.Disposable {
 
   /** Models the CEO can pin: the CLI's list plus whatever the tier table names. */
   private modelChoices(id: AgentId): string[] {
+    const cli = this.cliModels[id] ?? [];
+    // For Antigravity, trust the live `agy models` catalog so retired/Enterprise-only defaults aren't offered.
+    if (id === 'gemini' && cli.length) return [...new Set(cli)];
     const table = this.routerConfig().models[id] ?? {};
     const configured = Object.values(table).map((c) => c?.model).filter((m): m is string => !!m);
-    return [...new Set([...(this.cliModels[id] ?? []), ...configured])];
+    return [...new Set([...cli, ...configured])];
   }
 
   /** Re-reads quotas through the CLIs; `force` skips the per-agent minimum gap. */
@@ -189,7 +194,7 @@ export class Controller implements vscode.Disposable {
 
   openInEditor(): void {
     if (this.panel) return this.panel.reveal();
-    const panel = vscode.window.createWebviewPanel('harness.panel', 'AI Team', vscode.ViewColumn.Beside, { retainContextWhenHidden: true });
+    const panel = vscode.window.createWebviewPanel('dinoroom.panel', 'DinoRoom', vscode.ViewColumn.Beside, { retainContextWhenHidden: true });
     panel.iconPath = vscode.Uri.joinPath(this.context.extensionUri, 'media', 'icon.svg');
     const detach = this.attach(panel.webview);
     panel.onDidDispose(() => {
@@ -208,7 +213,7 @@ export class Controller implements vscode.Disposable {
 
   /** Messages from the webview, and the same from Telegram. */
   private async handle(m: ToHost): Promise<void> {
-    if (!vscode.workspace.isTrusted && RUNS_AGENTS.has(m.type)) return this.emit();
+    if ((!vscode.workspace.isTrusted || !this.hasWorkspace()) && RUNS_AGENTS.has(m.type)) return this.emit();
     switch (m.type) {
       case 'ready':
         void this.refreshLimits();
@@ -263,12 +268,13 @@ export class Controller implements vscode.Disposable {
       case 'copy':
         return vscode.env.clipboard.writeText(m.text);
       case 'command':
-        if (m.command === 'settings') await vscode.commands.executeCommand('workbench.action.openSettings', '@ext:DimitriyKuschel.harness');
+        if (m.command === 'settings') await vscode.commands.executeCommand('workbench.action.openSettings', '@ext:dinoroom.dinoroom');
         if (m.command === 'refresh') await this.refreshAgents();
         if (m.command === 'limits' || m.command === 'refresh') await this.refreshLimits(this.available(), true);
         if (m.command === 'log') this.log.show();
         if (m.command === 'trust') await vscode.commands.executeCommand('workbench.trust.manage');
-        if (m.command === 'telegram') await this.telegram.connect();
+        if (m.command === 'openFolder') await vscode.commands.executeCommand('workbench.action.files.openFolder');
+        if (m.command === 'telegram' && TELEGRAM_FEATURE) await this.telegram.connect();
         return;
     }
   }
@@ -327,7 +333,7 @@ export class Controller implements vscode.Disposable {
 
   private setPrefs(p: Prefs): void {
     this.prefs = p;
-    void this.context.globalState.update('harness.prefs', p);
+    void this.context.globalState.update('dinoroom.prefs', p);
     // Other views (a second panel, Telegram) follow the change.
     this.scheduleEmit();
   }
@@ -335,13 +341,13 @@ export class Controller implements vscode.Disposable {
   private updateLimits(agent: AgentId, l: AgentLimits): void {
     // Claude's stream may report one window at a time; keep the other. `null` (no such window) does replace.
     this.limits[agent] = { ...this.limits[agent], ...Object.fromEntries(Object.entries(l).filter(([, v]) => v !== undefined)) } as AgentLimits;
-    void this.context.globalState.update('harness.limits', this.limits);
+    void this.context.globalState.update('dinoroom.limits', this.limits);
     this.scheduleEmit();
   }
 
   private setExhausted(agent: AgentId, exhausted: Exhaustion | null): void {
     this.limits[agent] = { ...(this.limits[agent] ?? { updatedAt: 0 }), exhausted };
-    void this.context.globalState.update('harness.limits', this.limits);
+    void this.context.globalState.update('dinoroom.limits', this.limits);
     this.scheduleEmit();
   }
 
@@ -350,19 +356,25 @@ export class Controller implements vscode.Disposable {
   }
 
   private isEnabled(id: AgentId): boolean {
-    return vscode.workspace.getConfiguration('harness').get<boolean>(`agents.${id}.enabled`, true);
+    return vscode.workspace.getConfiguration('dinoroom').get<boolean>(`agents.${id}.enabled`, true);
   }
 
   private available(): AgentId[] {
     return AGENT_IDS.filter((id) => this.isEnabled(id) && this.statuses[id]?.installed);
   }
 
+  private hasWorkspace(): boolean {
+    return !!vscode.workspace.workspaceFolders?.length;
+  }
+
   private cwd(): string {
-    return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? homedir();
+    const dir = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!dir) throw new Error('No workspace folder open');
+    return dir;
   }
 
   private routerConfig(): RouterConfig {
-    const cfg = vscode.workspace.getConfiguration('harness');
+    const cfg = vscode.workspace.getConfiguration('dinoroom');
     return {
       classifier: cfg.get('routing.classifier', 'llm'),
       affinity: merged(cfg, 'routing.affinity'),
@@ -373,7 +385,7 @@ export class Controller implements vscode.Disposable {
 
   private updateStatusItem(): void {
     const busy = [...this.orch.busyAgents()].map((a) => AGENT_LABELS[a]);
-    this.statusItem.text = busy.length ? `$(sync~spin) ${busy.join(', ')}` : '$(organization) AI Team';
+    this.statusItem.text = busy.length ? `$(sync~spin) ${busy.join(', ')}` : '$(organization) DinoRoom';
     this.statusItem.tooltip = busy.length ? t().host.statusBusy : t().host.statusIdle;
   }
 
@@ -407,9 +419,9 @@ export class Controller implements vscode.Disposable {
   }
 }
 
-/** `harness.language`, or VS Code's display language when it is `auto`. */
+/** `dinoroom.language` (defaults to Vietnamese); `auto` follows VS Code's display language. */
 function applyLocale(): void {
-  setLocale(resolveLocale(vscode.workspace.getConfiguration('harness').get('language'), vscode.env.language));
+  setLocale(resolveLocale(vscode.workspace.getConfiguration('dinoroom').get<string>('language', 'vi'), vscode.env.language));
 }
 
 async function exists(uri: vscode.Uri): Promise<boolean> {

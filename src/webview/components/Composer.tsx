@@ -1,8 +1,10 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent } from 'react';
-import type { AgentView, Autonomy, Mode, Prefs, Profile } from '../../core/types';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { quotaExhaustedReset } from '../../core/quota';
+import { AGENT_LABELS, TEAM_LEAD_OPTIONS, type AgentId, type AgentView, type Autonomy, type Mode, type Prefs, type Profile, type TeamLead } from '../../core/types';
 import { t } from '../../i18n';
-import { AGENT_SHORT, cx } from '../util';
+import { clampPopupLeft, cx } from '../util';
 import { loadUiState, post, saveUiState } from '../vscode';
+import { AgentAvatar } from './AgentAvatar';
 
 export interface ComposerHandle {
   fill(text: string, mode?: Mode): void;
@@ -21,7 +23,10 @@ interface MentionOption {
   label: string;
   hint: string;
   disabled?: boolean;
+  aliases?: string[];
 }
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const MODES: { id: Mode; icon: string }[] = [
   { id: 'auto', icon: 'sparkle' },
@@ -66,15 +71,39 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ pr
 
   const s = t();
   const c = s.composer;
-  const options: MentionOption[] = [
+  const query = mention?.query.toLowerCase() ?? '';
+  const allOptions: MentionOption[] = [
     ...agents.map((a) => ({
       id: a.id,
       label: a.label,
       hint: a.installed && a.enabled ? s.agents.taglines[a.id] : a.installed ? s.agents.disabled : s.agents.notInstalled,
       disabled: !a.installed || !a.enabled,
     })),
-    { id: 'all', label: c.mentionAll, hint: c.mentionAllHint },
-  ].filter((o) => !mention || o.id.startsWith(mention.query.toLowerCase()) || o.label.toLowerCase().startsWith(mention.query.toLowerCase()));
+    { id: 'all', label: c.mentionAll, hint: c.mentionAllHint, aliases: ['tatca', 'alll', 'все', 'team', 'команда'] },
+  ];
+  const options = allOptions.filter(
+    (o) =>
+      !mention ||
+      o.id.startsWith(query) ||
+      o.label.toLowerCase().startsWith(query) ||
+      !!o.aliases?.some((a) => a.startsWith(query)),
+  );
+  const teamLeadOptions: { id: TeamLead; label: string; title: string }[] = TEAM_LEAD_OPTIONS.map((id) => {
+    if (id === 'auto') return { id, ...c.teamLeadAuto };
+    const a = agents.find((x) => x.id === id);
+    const unavailableStatus = !a || !a.installed
+      ? s.agents.notInstalled
+      : !a.enabled
+        ? s.agents.disabled
+        : quotaExhaustedReset(a.limits).exhausted
+          ? s.agents.outOfQuota
+          : undefined;
+    return {
+      id,
+      label: AGENT_LABELS[id],
+      title: unavailableStatus ? c.teamLeadFallbackHint(unavailableStatus) : s.agents.taglines[id],
+    };
+  });
 
   const updateMention = (value: string, caret: number) => {
     const m = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u.exec(value.slice(0, caret));
@@ -164,7 +193,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ pr
                     <i className="codicon codicon-organization" />
                   </span>
                 ) : (
-                  <span className={cx('avatar', 'small', `agent-${o.id}`)}>{AGENT_SHORT[o.id as keyof typeof AGENT_SHORT]}</span>
+                  <AgentAvatar agent={o.id as AgentId} size="small" />
                 )}
                 <span className="mention-label">@{o.id}</span>
                 <span className="mention-hint">{o.hint}</span>
@@ -202,48 +231,62 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ pr
       </div>
 
       <div className="toolbar">
-        <div className="segmented" role="radiogroup" aria-label={c.mode}>
-          {MODES.map((m) => (
+        <div className="toolbar-group">
+          <div className="segmented" role="radiogroup" aria-label={c.mode}>
+            {MODES.map((m) => (
+              <button
+                key={m.id}
+                role="radio"
+                aria-checked={prefs.mode === m.id}
+                className={cx(prefs.mode === m.id && 'selected')}
+                title={c.modes[m.id].title}
+                onClick={() => onPrefs({ ...prefs, mode: m.id })}
+              >
+                <i className={`codicon codicon-${m.icon}`} />
+                {c.modes[m.id].label}
+              </button>
+            ))}
+          </div>
+          {prefs.mode !== 'brainstorm' && (
             <button
-              key={m.id}
-              role="radio"
-              aria-checked={prefs.mode === m.id}
-              className={cx(prefs.mode === m.id && 'selected')}
-              title={c.modes[m.id].title}
-              onClick={() => onPrefs({ ...prefs, mode: m.id })}
+              className={cx('picker-button', 'toggle', prefs.autopilot && 'on')}
+              role="switch"
+              aria-checked={prefs.autopilot}
+              title={prefs.autopilot ? c.autopilotOn : c.autopilotOff}
+              onClick={() => onPrefs({ ...prefs, autopilot: !prefs.autopilot })}
             >
-              <i className={`codicon codicon-${m.icon}`} />
-              {c.modes[m.id].label}
+              <i className={cx('codicon', prefs.autopilot ? 'codicon-sync' : 'codicon-debug-pause')} />
+              {c.autopilot}
             </button>
-          ))}
+          )}
+          {prefs.mode === 'team' && (
+            <Picker
+              icon="star-full"
+              value={prefs.teamLead ?? 'auto'}
+              options={teamLeadOptions}
+              onChange={(teamLead) => onPrefs({ ...prefs, teamLead })}
+              label={c.teamLead}
+              buttonPrefix={`${c.teamLead}: `}
+            />
+          )}
         </div>
-        {prefs.mode !== 'brainstorm' && (
-          <button
-            className={cx('picker-button', 'toggle', prefs.autopilot && 'on')}
-            role="switch"
-            aria-checked={prefs.autopilot}
-            title={prefs.autopilot ? c.autopilotOn : c.autopilotOff}
-            onClick={() => onPrefs({ ...prefs, autopilot: !prefs.autopilot })}
-          >
-            <i className={cx('codicon', prefs.autopilot ? 'codicon-sync' : 'codicon-debug-pause')} />
-            {c.autopilot}
-          </button>
-        )}
-        <Picker
-          icon="dashboard"
-          value={prefs.profile}
-          options={PROFILES.map((id) => ({ id, ...c.profiles[id] }))}
-          onChange={(profile) => onPrefs({ ...prefs, profile })}
-          label={c.profile}
-        />
-        <Picker
-          icon={prefs.autonomy === 'readonly' ? 'lock' : prefs.autonomy === 'full' ? 'warning' : 'edit'}
-          value={prefs.autonomy}
-          options={AUTONOMY.map((id) => ({ id, ...c.autonomy[id] }))}
-          onChange={(autonomy) => onPrefs({ ...prefs, autonomy })}
-          label={c.access}
-          danger={prefs.autonomy === 'full'}
-        />
+        <div className="toolbar-group">
+          <Picker
+            icon="dashboard"
+            value={prefs.profile}
+            options={PROFILES.map((id) => ({ id, ...c.profiles[id] }))}
+            onChange={(profile) => onPrefs({ ...prefs, profile })}
+            label={c.profile}
+          />
+          <Picker
+            icon={prefs.autonomy === 'readonly' ? 'lock' : prefs.autonomy === 'full' ? 'warning' : 'edit'}
+            value={prefs.autonomy}
+            options={AUTONOMY.map((id) => ({ id, ...c.autonomy[id] }))}
+            onChange={(autonomy) => onPrefs({ ...prefs, autonomy })}
+            label={c.access}
+            danger={prefs.autonomy === 'full'}
+          />
+        </div>
       </div>
       </div>
     </div>
@@ -257,6 +300,7 @@ function Picker<T extends string>({
   options,
   onChange,
   label,
+  buttonPrefix,
   danger,
 }: {
   icon: string;
@@ -264,16 +308,24 @@ function Picker<T extends string>({
   options: { id: T; label: string; title: string }[];
   onChange: (v: T) => void;
   label: string;
+  buttonPrefix?: string;
   danger?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const current = options.find((o) => o.id === value) ?? options[0];
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        requestAnimationFrame(() => buttonRef.current?.focus());
+      }
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
@@ -282,9 +334,37 @@ function Picker<T extends string>({
     };
   }, [open]);
 
+  useIsomorphicLayoutEffect(() => {
+    if (!open) return;
+    const position = () => {
+      const wrap = ref.current;
+      const menu = menuRef.current;
+      if (!wrap || !menu) return;
+      const pad = 8;
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const maxW = Math.max(0, Math.min(320, vw - pad * 2));
+      menu.style.maxWidth = `${maxW}px`;
+      menu.style.left = '0px';
+      menu.style.right = 'auto';
+      const wrapRect = wrap.getBoundingClientRect();
+      const menuWidth = menu.getBoundingClientRect().width;
+      menu.style.left = `${clampPopupLeft(wrapRect.left, menuWidth, vw, pad)}px`;
+    };
+    position();
+    window.addEventListener('resize', position);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(position) : undefined;
+    ro?.observe(document.documentElement);
+    return () => {
+      window.removeEventListener('resize', position);
+      ro?.disconnect();
+    };
+  }, [open, options.length]);
+
   return (
     <div className={cx('picker', danger && 'danger', open && 'open')} ref={ref}>
       <button
+        type="button"
+        ref={buttonRef}
         className="picker-button"
         title={`${label}: ${current.title}`}
         aria-haspopup="listbox"
@@ -292,14 +372,16 @@ function Picker<T extends string>({
         onClick={() => setOpen((v) => !v)}
       >
         <i className={`codicon codicon-${icon}`} />
+        {buttonPrefix}
         {current.label}
         <i className="codicon codicon-chevron-down chevron" />
       </button>
       {open && (
-        <div className="picker-menu" role="listbox" aria-label={label}>
+        <div className="picker-menu" ref={menuRef} role="listbox" aria-label={label}>
           <div className="picker-title">{label}</div>
           {options.map((o) => (
             <button
+              type="button"
               key={o.id}
               role="option"
               aria-selected={o.id === value}

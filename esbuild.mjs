@@ -1,9 +1,12 @@
 import * as esbuild from 'esbuild';
+import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 
 const watch = process.argv.includes('--watch');
 const production = process.argv.includes('--production');
 const tests = process.argv.includes('--tests');
+const run = process.argv.includes('--run');
 
 const common = {
   bundle: true,
@@ -45,6 +48,7 @@ const testBuild = () => ({
   platform: 'node',
   format: 'cjs',
   target: 'node20',
+  loader: { '.svg': 'text' },
   alias: { vscode: './src/test/vscode-mock.ts' },
 });
 
@@ -54,4 +58,12 @@ if (watch) {
   for (const cfg of configs) await (await esbuild.context(cfg)).watch();
 } else {
   await Promise.all(configs.map((cfg) => esbuild.build(cfg)));
+  if (tests && run) {
+    const files = readdirSync('dist-test')
+      .filter((f) => f.endsWith('.test.js'))
+      .sort()
+      .map((f) => join('dist-test', f));
+    const res = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' });
+    process.exit(res.status ?? 1);
+  }
 }

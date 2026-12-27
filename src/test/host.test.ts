@@ -11,7 +11,7 @@ import { activate } from '../extension';
 import * as vscode from './vscode-mock';
 
 // Hermetic: no quota from this machine's own Codex sessions.
-process.env.CODEX_HOME = mkdtempSync(join(tmpdir(), 'harness-codex-'));
+process.env.CODEX_HOME = mkdtempSync(join(tmpdir(), 'dinoroom-codex-'));
 
 async function until<T>(fn: () => T | undefined, what: string, ms = 10_000): Promise<T> {
   const start = Date.now();
@@ -25,16 +25,16 @@ async function until<T>(fn: () => T | undefined, what: string, ms = 10_000): Pro
 
 /** Activates the extension in a fresh temp workspace with fake CLIs and opens the chat view. */
 function startHost(settings: Record<string, unknown> = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'harness-host-'));
+  const root = mkdtempSync(join(tmpdir(), 'dinoroom-host-'));
   vscode.mock.workspaceDir = join(root, 'project');
   mkdirSync(vscode.mock.workspaceDir);
   vscode.mock.settings = {
-    'harness.agents.claude.path': fakeCli('claude-stream.jsonl'),
-    'harness.agents.codex.path': fakeCli('codex-stream.jsonl'),
-    'harness.agents.gemini.path': fakeCli('gemini-stream.jsonl'),
-    'harness.routing.classifier': 'heuristic',
+    'dinoroom.agents.claude.path': fakeCli('claude-stream.jsonl'),
+    'dinoroom.agents.codex.path': fakeCli('codex-stream.jsonl'),
+    'dinoroom.agents.gemini.path': fakeCli('gemini-stream.jsonl'),
+    'dinoroom.routing.classifier': 'heuristic',
     // The flows below check Russian texts; the English UI has its own test.
-    'harness.language': 'ru',
+    'dinoroom.language': 'ru',
     ...settings,
   };
   const context: any = {
@@ -49,7 +49,7 @@ function startHost(settings: Record<string, unknown> = {}) {
 
   activate(context);
   const webview = vscode.fakeWebview();
-  vscode.mock.viewProviders.get('harness.chat').resolveWebviewView({ webview, onDidDispose: () => {} });
+  vscode.mock.viewProviders.get('dinoroom.chat').resolveWebviewView({ webview, onDidDispose: () => {} });
   const states = () => webview.posted.filter((m) => m.type === 'state').map((m) => m.state as ViewState);
   const last = () => states().at(-1);
   const dispose = () => {
@@ -140,9 +140,9 @@ test('extension host: chat, mentions, brainstorm, review, persistence', async ()
   dispose();
 });
 
-test('english UI: the view state, page language, handoff prompt and labels follow harness.language', async () => {
+test('english UI: the view state, page language, handoff prompt and labels follow dinoroom.language', async () => {
   const prefs = { mode: 'auto', profile: 'balanced', autonomy: 'readonly' };
-  const { last, webview, dispose } = startHost({ 'harness.language': 'en', 'harness.agents.codex.path': fakeCli('codex-handoff.jsonl') });
+  const { last, webview, dispose } = startHost({ 'dinoroom.language': 'en', 'dinoroom.agents.codex.path': fakeCli('codex-handoff.jsonl') });
   assert.match(webview.html, /<html lang="en">/);
   webview.send({ type: 'ready' });
   const ready = await until(() => (last()?.agents.every((a) => a.installed) ? last() : undefined), 'agents detected');
@@ -167,7 +167,7 @@ test('handoff: an agent that @mentions a colleague passes the turn; the relay st
     const s = last();
     return s && !s.running && visible(s).length >= n ? s : undefined;
   };
-  let { last, webview, dispose } = startHost({ 'harness.agents.codex.path': fakeCli('codex-handoff.jsonl') });
+  let { last, webview, dispose } = startHost({ 'dinoroom.agents.codex.path': fakeCli('codex-handoff.jsonl') });
   webview.send({ type: 'ready' });
   await until(() => (last()?.agents.every((a) => a.installed) ? last() : undefined), 'agents detected');
 
@@ -188,9 +188,9 @@ test('handoff: an agent that @mentions a colleague passes the turn; the relay st
 
   // Codex and Gemini keep calling each other: the relay stops after maxHandoffs rounds and asks the CEO.
   ({ last, webview, dispose } = startHost({
-    'harness.agents.codex.path': fakeCli('codex-ping.jsonl'),
-    'harness.agents.gemini.path': fakeCli('gemini-handoff.jsonl'),
-    'harness.team.maxHandoffs': 2,
+    'dinoroom.agents.codex.path': fakeCli('codex-ping.jsonl'),
+    'dinoroom.agents.gemini.path': fakeCli('gemini-handoff.jsonl'),
+    'dinoroom.team.maxHandoffs': 2,
   }));
   webview.send({ type: 'ready' });
   await until(() => (last()?.agents.every((a) => a.installed) ? last() : undefined), 'agents detected');
@@ -221,7 +221,7 @@ test('restricted mode: the chat opens but agents do not run until the folder is 
 });
 
 test('team mode: the lead plans, the team executes in dependency order, the lead reports', async () => {
-  const { webview, last, dispose } = startHost({ 'harness.agents.claude.path': fakeCli('claude-plan.jsonl') });
+  const { webview, last, dispose } = startHost({ 'dinoroom.agents.claude.path': fakeCli('claude-plan.jsonl') });
   try {
     webview.send({ type: 'ready' });
     await until(() => (last()?.agents.every((a) => a.installed) ? last() : undefined), 'agents detected');
@@ -262,7 +262,7 @@ const TEAM_PREFS = { mode: 'team', profile: 'balanced', autonomy: 'auto', autopi
 const AUTOPILOT_SEQ = ['claude-autopilot-plan.jsonl', 'claude-autopilot-continue.jsonl', 'claude-autopilot-done.jsonl'];
 
 test('autopilot: the team keeps iterating until the lead says the goal is reached', async () => {
-  const { webview, last, dispose } = startHost({ 'harness.agents.claude.path': fakeCliSeq(AUTOPILOT_SEQ) });
+  const { webview, last, dispose } = startHost({ 'dinoroom.agents.claude.path': fakeCliSeq(AUTOPILOT_SEQ) });
   try {
     webview.send({ type: 'ready' });
     await until(() => (last()?.agents.every((a) => a.installed) ? last() : undefined), 'agents detected');
@@ -301,8 +301,8 @@ test('autopilot: the team keeps iterating until the lead says the goal is reache
 
 test('autopilot: stops at the iteration limit; «Ещё итерация» runs the plan the lead already made', async () => {
   const { webview, last, dispose } = startHost({
-    'harness.agents.claude.path': fakeCliSeq(AUTOPILOT_SEQ),
-    'harness.team.maxIterations': 1,
+    'dinoroom.agents.claude.path': fakeCliSeq(AUTOPILOT_SEQ),
+    'dinoroom.team.maxIterations': 1,
   });
   try {
     webview.send({ type: 'ready' });
@@ -331,9 +331,9 @@ test('autopilot: stops at the iteration limit; «Ещё итерация» runs 
 
 test('quota: the header shows what each CLI reports; a click on a card re-reads it', async () => {
   const { webview, last, dispose } = startHost({
-    'harness.agents.claude.path': fakeReplyCli('claude-usage.json'),
-    'harness.agents.codex.path': fakeReplyCli('codex-app-server.jsonl'),
-    'harness.agents.gemini.path': fakeReplyCli('agy-usage.json'),
+    'dinoroom.agents.claude.path': fakeReplyCli('claude-usage.json'),
+    'dinoroom.agents.codex.path': fakeReplyCli('codex-app-server.jsonl'),
+    'dinoroom.agents.gemini.path': fakeReplyCli('agy-usage.json'),
   });
   try {
     webview.send({ type: 'ready' });
@@ -360,8 +360,8 @@ function messageTextOf(m: { parts: any[] }): string {
 
 test('quota: an agent that runs out mid-plan hands its task over, sits out, and «Передать другому» re-routes its failed work', async () => {
   const { webview, last, dispose } = startHost({
-    'harness.agents.claude.path': fakeCli('claude-plan.jsonl'),
-    'harness.agents.gemini.path': fakeCli('gemini-quota.jsonl'),
+    'dinoroom.agents.claude.path': fakeCli('claude-plan.jsonl'),
+    'dinoroom.agents.gemini.path': fakeCli('gemini-quota.jsonl'),
   });
   const visible = (s: ViewState) => s.conversation.messages.filter((m) => m.role !== 'system');
   const notices = (s: ViewState) => s.conversation.messages.filter((m) => m.role === 'system').map(messageTextOf);
@@ -425,7 +425,7 @@ test('models: the CEO pins a model per agent; every run of that agent uses it', 
   try {
     webview.send({ type: 'ready' });
     const ready = await until(() => (last()?.agents.every((a) => a.installed) ? last() : undefined), 'agents detected');
-    assert.ok(ready.agents.find((a) => a.id === 'gemini')!.models.includes('gemini-4-argon-high'), 'configured models are offered');
+    assert.ok(ready.agents.find((a) => a.id === 'gemini')!.models.includes('gemini-4-neon-high'), 'configured models are offered');
     const prefs = { mode: 'auto', profile: 'balanced', autonomy: 'readonly', autopilot: true, models: { gemini: 'gemini-3.8-flash-high' } };
     webview.send({ type: 'prefs', prefs });
     await until(() => (last()?.prefs.models?.gemini === 'gemini-3.8-flash-high' ? last() : undefined), 'pin echoed to the views');

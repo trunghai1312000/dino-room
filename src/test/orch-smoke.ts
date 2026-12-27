@@ -13,11 +13,11 @@ import { AGENT_LABELS, messageText, type AgentId, type Prefs } from '../core/typ
 
 const log = { info: (m: string) => console.error('  [log]', m.slice(0, 200)), error: (m: string) => console.error('  [err]', m) };
 const adapters = { claude: new ClaudeAdapter(() => 'claude', log), codex: new CodexAdapter(() => 'codex', log), gemini: new GeminiAdapter(() => 'agy', log) };
-const scratch = mkdtempSync(join(tmpdir(), 'harness-'));
+const scratch = mkdtempSync(join(tmpdir(), 'dinoroom-'));
 const pkg = require('../../package.json');
 const defaults = pkg.contributes.configuration.properties;
 const router = new Router(
-  () => ({ classifier: 'llm', affinity: defaults['harness.routing.affinity'].default, models: defaults['harness.models'].default, strengths: defaults['harness.strengths'].default }),
+  () => ({ classifier: 'llm', affinity: defaults['dinoroom.routing.affinity'].default, models: defaults['dinoroom.models'].default, strengths: defaults['dinoroom.strengths'].default }),
   adapters,
   () => scratch,
 );

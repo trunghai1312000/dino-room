@@ -1,111 +1,178 @@
-# Harness — AI Team
+<div align="center">
 
-[Русская версия](README.ru.md)
+<img src="media/icon.png" alt="DinoRoom" width="96" height="96" />
 
-A VS Code extension: a team chat where Claude Code, Codex and Antigravity (Gemini) work on your project as one team, and you are the CEO. Away from the computer, you follow and steer the team from Telegram.
+# DinoRoom
 
-It works **through the official CLIs on your own subscriptions**: the extension runs `claude -p`, `codex exec` and `agy -p` as child processes. No tokens are extracted and no API keys are needed.
+**Phòng chat đa agent ngay trong VS Code / Antigravity** — nơi **Claude Code**, **Codex** và **Antigravity (Gemini)** phối hợp như một đội ngũ kỹ thuật thực thụ, còn bạn là CEO giao việc và ra quyết định.
 
-## Features
+![Version](https://img.shields.io/badge/version-0.1.1-blue?style=flat-square)
+![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)
+![VS Code](https://img.shields.io/badge/VS%20Code-%5E1.95.0-007ACC?style=flat-square&logo=visualstudiocode&logoColor=white)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555?style=flat-square)
 
-- **Routing.** Without an @mention, a cheap model (Haiku / Luna / Flash at low effort) assesses the task: complexity (`trivial → critical`), area (code, frontend, design, marketing…) and whether the whole team is needed. The assignee is picked by rules, not by the classifier: the agent order for the area (`harness.routing.affinity`) and the quota already spent. Every 60% of spent quota outweighs one step of preference, so the work spreads across all your subscriptions. The router skips an agent that has almost run out of quota.
-- **Team.** In Team mode (or in Auto, when the classifier decides the work is large or the CEO asks to split the roles), the lead makes a plan of 2–6 tasks and assigns them by strengths. Tasks of different agents run in parallel, tasks of one agent run in turn, dependencies first. At the end the lead checks the result against the done criteria and gives a verdict: the goal is reached, another iteration is needed, or the CEO has to decide. The task card shows the plan's progress.
-- **Autopilot** (a toggle next to the mode, on by default). If the lead decides another iteration is needed, it plans it right away and the team continues without the CEO until the goal is reached. Autopilot stops when the lead needs the CEO's decision, when the iteration limit is reached (`harness.team.maxIterations`, 5 by default), when no task of an iteration succeeded, when all agents are nearly out of quota, or when the CEO sends a new message. The "Another iteration" button under the lead's check continues the work manually.
-- **@mentions.** `@claude`, `@codex` and `@gemini` address an agent directly. With several mentions, the agents reply in parallel. `@all` starts a brainstorm. Russian aliases work too (`@клод`, `@кодекс`, `@джемини`, `@все`).
-- **Brainstorm.** Every agent answers independently, then a moderator sums up the consensus, the disagreements, a recommendation and questions for the CEO. "Another round": everyone critiques the colleagues' answers, then a new summary.
-- **Cross-review.** "Review" hands an answer to an agent from a *different* vendor for a read-only check. "Fix" sends the remarks back to the author.
-- **"Stronger".** Reruns the task with the same agent one level up: a stronger model and more reasoning.
-- **Shared context.** Each agent keeps its own native session. Before each turn, an agent gets only the chat messages it hasn't seen yet.
-- **Subscription limits.** The agent cards in the header show how much is **left** in the 5-hour and weekly windows; the tooltip shows when they reset. The data comes from the CLIs themselves, without a model call: `claude -p /usage`, `codex app-server` (`account/rateLimits/read`), `agy -p /usage` (the Gemini model group). It refreshes on startup, every 5 minutes, after an agent run and when you click a card. The Codex Pro plan has no 5-hour window, so the card shows "∞".
-- **Out of quota: a colleague takes over.** When a run fails on a spent quota ("Individual quota reached… Resets in 163h…", "You've hit your usage limit…", "5-hour limit reached ∙ resets 3pm"), the agent is marked out of quota until the reset time in the message, even if its CLI's `/usage` still shows quota left. Its plan tasks, a routed answer, the lead's plan and check, a review and a summary go to a colleague with quota at once; the new assignee is told the first one may have done part of the work. Brainstorms go on without it, and the router skips it. A failed message offers "Hand over" instead of "Retry". If the quota comes back early (a plan upgrade), the agent card's menu has "Quota is back".
-- **The CEO picks the model.** A click on an agent card opens a menu: "Auto" (the model for the task's complexity, from `harness.models`) or a specific model, pinned to the agent for every run. The list comes from the CLIs (`agy models`, Codex's model cache, Claude's aliases). Agents know this and point the CEO there; the lead can set a model for one plan task when the CEO names one.
-- **Telegram.** Watch and steer the team from your phone: see below.
-- **Spend profile:** Eco / Balanced / Max shifts the model level down or up.
-- **Access:** Read only / Edits / Full access (see the table below).
-- **Queue.** Messages sent while the team is working run in order.
-- **Languages.** English and Russian: the interface and the agents' instructions follow the `harness.language` setting.
-- File references like `src/app.ts:42` in replies are clickable. Chat history is kept per workspace.
+[Tính năng](#tính-năng-nổi-bật) ·
+[Cơ chế hoạt động](#cơ-chế-hoạt-động) ·
+[Cài đặt](#cài-đặt) ·
+[Cách dùng](#cách-dùng) ·
+[An toàn & Quyền](#an-toàn--chế-độ-quyền-truy-cập) ·
+[Cấu hình](#cấu-hình-dinoroom) ·
+[Phát triển](#phát-triển--cấu-trúc-dự-án)
 
-## Installation
+</div>
 
-Install **Harness — AI Team** from the Extensions view: it is on the VS Code Marketplace and on Open VSX (Cursor, Windsurf, Antigravity, VSCodium).
+---
 
-You need the `claude`, `codex` and `agy` (Antigravity CLI) CLIs installed and signed in. Any subset works: the team is made of the agents it finds. The extension looks for them on `PATH` and in `~/.local/bin`; you can set the paths in the `harness.agents.*.path` settings.
+## Vì sao dùng DinoRoom?
 
-To build from source:
+- **Dùng chính gói đăng ký của bạn:** Gọi trực tiếp các CLI chính thức (`claude -p`, `codex exec`, `agy -p`) như tiến trình con — **không trích xuất token**, **không cần API key riêng**.
+- **Điều phối tiết kiệm hạn mức:** Đánh giá độ khó và lĩnh vực công việc rồi phân bổ sang agent phù hợp, tự cân bằng theo % quota đã dùng.
+- **An toàn mặc định, ưu tiên Windows:** Mặc định quyền **Chỉ đọc** (`readonly`), tắt **Tự chạy** (`autopilot = false`), xử lý chuẩn `.exe`/`.cmd`, không dùng `shell: true` với nội dung người dùng và tắt trọn cây tiến trình con khi bấm Dừng.
+- **Trải nghiệm tiếng Việt gốc:** Giao diện, gợi ý, thông báo điều phối và hướng dẫn gửi cho agent mặc định bằng tiếng Việt (chuyển nhanh sang `en`, `ru` hoặc `auto` theo VS Code).
+
+## Tính năng nổi bật
+
+- **Tự động điều phối (`Auto`):** Khi không gắn `@mention`, bộ điều phối đánh giá độ khó (`trivial → critical`) và lĩnh vực (`code`, `frontend`, `design`, `research`, `writing`, `marketing`, `planning`, `data`, `other`) bằng model rẻ hoặc từ khoá (`dinoroom.routing.classifier`: `llm` / `heuristic`). Người thực hiện được chọn theo thứ tự ưu tiên `dinoroom.routing.affinity` kết hợp hạn mức còn lại.
+- **Chế độ Đội & Trưởng nhóm (`Team`):** Chọn **Trưởng nhóm** ngay trên thanh công cụ (`Tự chọn` mặc định, `Gemini`, `Claude`, `Codex`). Trưởng nhóm lập kế hoạch và chia việc theo thế mạnh; nhiệm vụ khác agent chạy song song, cùng agent chạy tuần tự theo phụ thuộc. Tin kế hoạch và tin kiểm tra luôn gắn nhãn **Trưởng nhóm**. Nếu agent được chọn chưa cài, đang tắt hoặc hết hạn mức (lỗi hết quota hoặc cửa sổ 5h/tuần `>= 97%`), DinoRoom tự chọn lại như cũ và thông báo rõ trong chat.
+- **Tự chạy (`Autopilot`):** Tắt mặc định. Khi bật, đội tự lặp chu trình `kế hoạch → thực thi → kiểm tra` tối đa `dinoroom.team.maxIterations` vòng (mặc định `5`) cho tới khi đạt mục tiêu, cần bạn quyết định, hết hạn mức hoặc có tin nhắn mới.
+- **Thảo luận, Phản biện, Review chéo & Mạnh hơn:**
+  - Chế độ **Thảo luận** (`Brainstorm`) cho các agent trả lời độc lập rồi tổng hợp điểm đồng thuận, bất đồng và câu hỏi cho CEO.
+  - **Phản biện thêm** mở vòng góp ý mới dựa trên các câu trả lời trước.
+  - **Review** nhờ agent khác hãng kiểm tra ở chế độ **Chỉ đọc**; **Sửa ngay** gửi lại nhận xét cho tác giả gốc.
+  - **Mạnh hơn** chạy lại yêu cầu với cùng agent ở bậc model/effort cao hơn 1 nấc.
+  - Agent có thể chuyền lượt cho nhau qua `@mention` tối đa `dinoroom.team.maxHandoffs` lần liên tiếp (mặc định `6`, đặt `0` để tắt).
+- **Theo dõi trực quan:**
+  - **Run Board** theo dõi tiến độ từng nhiệm vụ trong kế hoạch đội.
+  - **Tool Steps** hiển thị từng thao tác đọc/sửa/chạy lệnh của agent kèm trạng thái và thời gian.
+  - **Turn Diff (`CodeDiff`)** chỉ hiện phần file thay đổi phát sinh trong từng lượt chạy (tự động loại trừ các chỉnh sửa bẩn có sẵn từ trước, hỗ trợ cả dự án git lẫn non-git).
+  - **Status Strip** phía trên khung nhập cho biết agent nào đang chạy và các mục đang chờ bạn xử lý (lỗi chưa được giải quyết, báo cáo `blocked` hoặc câu hỏi cần trả lời).
+- **Hạn mức gói & Ghim model:** Thẻ agent ở đầu khung chat hiển thị % hạn mức **còn lại** (5 giờ / tuần) đọc trực tiếp từ CLI mà không tốn lượt gọi model (`claude -p /usage`, `codex app-server`, `agy -p /usage`). Khi hết quota, công việc tự động chuyển cho đồng đội còn hạn mức (hoặc dùng nút **Chuyển người** / **Đã có hạn mức lại**). Bấm vào thẻ agent để ghim model cố định (ưu tiên hơn bảng `dinoroom.models`).
+- **Tiện ích làm việc hàng ngày:** 3 mức chi (`Tiết kiệm` / `Cân bằng` / `Tối đa`), hàng chờ tin nhắn khi đội đang bận, bấm mở nhanh đường dẫn file dạng `src/app.ts:42` trong câu trả lời, lưu lịch sử chat riêng cho từng workspace.
+
+## Cơ chế hoạt động
+
+```mermaid
+flowchart LR
+    CEO["CEO gửi yêu cầu"] --> Plan["Trưởng nhóm lập kế hoạch (Chỉ đọc)"]
+    Plan --> Run["Thực thi song song theo agent & phụ thuộc"]
+    Run --> Check["Trưởng nhóm kiểm tra kết quả & Turn Diff"]
+    Check -->|"Đạt mục tiêu / Cần CEO"| Done["Trả kết quả cho CEO"]
+    Check -->|"Cần vòng tiếp (Autopilot)"| Plan
+```
+
+## Cài đặt
+
+### 1. Cài đặt và đăng nhập CLI chính thức
+
+Bạn chỉ cần cài ít nhất **một** trong ba CLI sau (chạy tốt với bất kỳ tập con nào):
+
+| Agent | CLI | Ghi chú |
+|---|---|---|
+| **Claude Code** | `claude` | Chạy `claude -p`, đọc hạn mức bằng `claude -p /usage` |
+| **OpenAI Codex** | `codex` | Chạy `codex exec`, đọc hạn mức bằng `codex app-server` |
+| **Antigravity (Gemini)** | `agy` | Chạy `agy -p`, đọc hạn mức bằng `agy -p /usage` |
+
+DinoRoom tự tìm binary trong `PATH` và `~/.local/bin` (trên Windows ưu tiên `.exe` rồi tới `.cmd`). Nếu CLI nằm ở thư mục khác, đặt đường dẫn trực tiếp qua `dinoroom.agents.claude.path`, `dinoroom.agents.codex.path`, `dinoroom.agents.gemini.path`.
+
+### 2. Cài đặt Extension
+
+**Từ file `.vsix`:**
 
 ```bash
-npm install
-npm run package          # → harness.vsix
-code --install-extension harness.vsix
+code --install-extension dinoroom.vsix
 ```
 
-Development: `npm run watch` and F5 (Extension Development Host). UI preview without VS Code: run `python3 -m http.server` in the project root and open `preview/index.html` (`?theme=light`, `?empty=1`, `?team=1`, `?quota=1`, `?menu=gemini`, `?untrusted=1`, `?lang=en`).
+Hoặc trong VS Code / Antigravity: mở panel **Extensions** → menu `...` → **Install from VSIX...** → chọn `dinoroom.vsix`.
 
-## Telegram
+**Build từ mã nguồn:**
 
-The team's work is mirrored to your Telegram, and you can send tasks and commands from there, as from the chat.
+```bash
+npm ci
+npm run package   # xuất file dinoroom.vsix
+```
 
-1. Create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy its token.
-2. In VS Code: **Harness: Connect Telegram** (or the phone icon in the chat header), paste the token. It is kept in VS Code's secret storage.
-3. Click "Open Telegram", then Start in the bot. The link carries a one-time code valid for 10 minutes; the bot links to your private chat and answers no one else.
+## Cách dùng
 
-What arrives in Telegram: your messages from VS Code, finished agent answers (long tasks and brainstorm answers as a preview with "Show all"), the plan with task progress, the lead's check with its verdict, notices. While the team works, a "who is on what" message with a Stop button sits at the bottom.
+1. Mở một thư mục dự án trong VS Code / Antigravity và **tin cậy thư mục** (Workspace Trust).
+2. Bấm biểu tượng **DinoRoom** trên Activity Bar để mở khung chat.
+3. Chọn **Chế độ** (`Tự động` / `Đội` / `Thảo luận`), **Mức chi**, **Quyền truy cập** và (khi ở chế độ **Đội**) **Trưởng nhóm**, sau đó gửi yêu cầu.
+4. Bấm vào thẻ agent ở đầu khung chat để xem chi tiết hạn mức hoặc ghim model cố định.
 
-From Telegram you can:
+### Phím tắt `@mention`
 
-- send tasks, with `@claude`, `@codex`, `@gemini`, `@all`; replying to an agent's message continues with that agent;
-- use the buttons under answers as in the extension: Retry / Hand over, Review, Fix, Another iteration, Another round, Stronger;
-- `/status`: the team, limits, settings; `/stop`; `/new`; `/chats`;
-- `/mode`, `/profile`, `/access` (full access asks first), `/autopilot`;
-- `/model gemini gemini-3.8-flash-high`, `/model gemini auto`: pin or unpin a model.
+| Cú pháp | Tác dụng |
+|---|---|
+| `@claude`, `@codex`, `@gemini` | Gọi trực tiếp agent (gắn nhiều `@mention` sẽ chạy song song) |
+| `@all`, `@tatca`, `@alll` | Mở vòng thảo luận cho tất cả agent đang sẵn sàng |
+| `src/app.ts:42` | Bấm trực tiếp trong câu trả lời để mở file đúng dòng |
 
-The bot works while VS Code is open: the extension long-polls Telegram, so no public URL is needed. Messages that arrived while VS Code was closed are not run. With several windows open, one serves the bot (`/status` shows which); to switch, run **Harness: Connect Telegram** → "Serve Telegram from this window". In Restricted Mode the bot shows the chat but runs no agents.
+## An toàn & Chế độ quyền truy cập
 
-## Access modes
+- **Mặc định an toàn:** Quyền truy cập mặc định là **Chỉ đọc** (`readonly`) và **Tự chạy** tắt (`autopilot = false`).
+- **Giới hạn theo workspace:** Agent **không chạy** khi chưa mở thư mục dự án hoặc khi đang ở **Chế độ hạn chế** (Restricted Mode). Các khoá `dinoroom.agents.*.path` có phạm vi `application` và nằm trong `restrictedConfigurations`.
+- **Thực thi tiến trình an toàn:** Không dùng `shell: true` với nội dung người dùng trên Windows; khi bấm **Dừng**, toàn bộ cây tiến trình con cũng được kết thúc.
+- **Không hỏi lại từng thao tác:** DinoRoom không bật hộp thoại xác nhận cho từng lệnh hay lần sửa file — hãy chọn đúng mức quyền trước khi gửi và chỉ dùng **Toàn quyền** cho dự án đáng tin cậy.
+- **Thảo luận, phản biện, review và lập kế hoạch** luôn chạy ở chế độ **Chỉ đọc**.
 
-| | Claude Code | Codex | Antigravity |
+| Mức quyền | Claude Code | Codex | Antigravity (`agy`) |
 |---|---|---|---|
-| Read only | `dontAsk` + allowlist (Read/Grep/Glob, git status/diff/log, ls, find…) | `sandbox_mode=read-only` + `approval_policy=never` | `--mode plan` (no shell) |
-| Edits | `--permission-mode auto` | `workspace-write` + network | `--dangerously-skip-permissions --sandbox` |
-| Full access | `bypassPermissions` | `danger-full-access` | `--dangerously-skip-permissions` |
+| **Chỉ đọc** | `dontAsk` + danh sách cho phép (`Read`, `Grep`, `Glob`, `WebSearch`, `WebFetch`, `git status/diff/log/show/branch`, `ls`, `cat`, `head`, `tail`, `wc`, `rg`, `grep`, `tree`, `pwd` — **không có `find`**) | `sandbox_mode="read-only"` + `approval_policy="never"` | `--mode plan` (không chạy shell) |
+| **Cho sửa** | `--permission-mode auto` | `sandbox_mode="workspace-write"` + mạng | `--dangerously-skip-permissions --sandbox` |
+| **Toàn quyền** | `bypassPermissions` | `sandbox_mode="danger-full-access"` + `approval_policy="never"` | `--dangerously-skip-permissions` |
 
-In read-only mode, Codex's requests to leave the sandbox are disabled. Otherwise, with `approvals_reviewer = "auto_review"` in `~/.codex/config.toml`, such a request is approved automatically and the command writes files.
+## Cấu hình (`dinoroom.*`)
 
-Brainstorms, discussion rounds, reviews and planning always run read-only. Plan tasks run with the selected access level.
+| Khoá cấu hình | Mặc định | Mô tả |
+|---|---|---|
+| `dinoroom.language` | `"vi"` | Ngôn ngữ giao diện & hướng dẫn gửi cho agent (`vi`, `en`, `ru`, `auto`) |
+| `dinoroom.agents.<id>.enabled` | `true` | Bật/tắt từng agent (`claude`, `codex`, `gemini`) |
+| `dinoroom.agents.<id>.path` | `"claude"` / `"codex"` / `"agy"` | Đường dẫn CLI (`scope: "application"`, bị khoá ở Restricted Mode) |
+| `dinoroom.agents.claude.chrome` | `false` | Kết nối Claude với Chrome qua extension Claude in Chrome (`--chrome`) |
+| `dinoroom.routing.classifier` | `"llm"` | Phân loại độ khó & lĩnh vực (`llm` bằng model rẻ, hoặc `heuristic` theo từ khoá) |
+| `dinoroom.routing.affinity` | xem `package.json` | Thứ tự ưu tiên agent theo từng lĩnh vực |
+| `dinoroom.models` | xem `package.json` | Ánh xạ model & effort cho từng độ khó (`trivial` → `critical`) |
+| `dinoroom.strengths` | `{}` | Mô tả thế mạnh riêng cho từng agent để bộ điều phối và trưởng nhóm tham khảo |
+| `dinoroom.team.maxIterations` | `5` | Số vòng lặp tối đa khi bật **Tự chạy** |
+| `dinoroom.team.maxHandoffs` | `6` | Số lần chuyền lượt tối đa giữa các agent qua `@mention` (`0` để tắt) |
 
-In VS Code's Restricted Mode the chat opens, but agents don't run until the folder is trusted.
+## Phát triển & Cấu trúc dự án
 
-## Settings
-
-- `harness.language`: the language of the interface and of the agents' instructions: `auto` (follows VS Code: Russian for Russian, English otherwise), `en` or `ru`.
-- `harness.models`: the model and effort for each complexity level of each agent.
-- `harness.routing.affinity`: the agent preference order per area.
-- `harness.team.maxIterations`: how many iterations autopilot may run without the CEO.
-- `harness.routing.classifier`: `llm` (more accurate, one cheap call per message) or `heuristic` (no call).
-- `harness.strengths`: what each agent is good at; the classifier and the lead see it when assigning tasks. Agents not listed here get a built-in description in the interface language.
-- `harness.telegram.enabled`: mirror the chat to the connected Telegram bot and take tasks from it.
-- `harness.telegram.apiUrl`: the Bot API server (user settings only: the token is sent there). Change it only for your own Bot API server or a proxy you trust.
-
-## Known limitations
-
-- Claude's remaining quota is read from the text of `/usage` (the command has no structured output). If the text format changes, the data from the stream (`rate_limit_event`) is still used.
-- The UI has no action confirmations: the access mode is set in advance.
-- Parallel team tasks share one working tree. The lead splits them into non-overlapping scopes (folders), but there is no strict isolation. Running tasks in git worktrees is planned.
-
-## Structure
-
+```bash
+npm ci              # cài dependencies đúng theo lockfile
+npm run typecheck   # kiểm tra TypeScript
+npm run build       # build extension + webview
+npm run watch       # theo dõi thay đổi khi debug (F5)
+npm test            # build và chạy test
+npm run package     # build production & đóng gói dinoroom.vsix
 ```
-src/core/          no VS Code dependencies
-  agents/          CLI adapters → a common event stream
-  prompts/         agent instructions (en, ru)
-  router.ts        task assessment, choice of agent/model/effort, quota accounting
-  quota.ts         recognising spent-quota errors and their reset time
-  orchestrator.ts  chat, context, brainstorm, teamwork, review, fixes
-  plan.ts          parsing the lead's plan (the team-plan block)
-src/i18n/          UI strings (en, ru), shared by the host and the webview
-src/host/          extension controller, chat storage, webview
-  telegram/        the bot: Bot API, chat mirror and commands, chat linking, which window serves it
-src/webview/       React chat UI
-src/test/          unit tests (npm test) and manual smoke scripts against the real CLIs
+
+Xem thử giao diện nhanh không cần VS Code bằng cách mở `preview/index.html` qua HTTP server tĩnh (hỗ trợ `?theme=light`, `?empty=1`, `?team=1`, `?quota=1`, `?untrusted=1`, `?lang=en`).
+
+```text
+src/
+├─ core/             Lõi điều phối (không phụ thuộc VS Code)
+│  ├─ agents/        Adapter CLI: claude, codex, gemini
+│  ├─ prompts/       Hướng dẫn hệ thống gửi cho agent (vi, en, ru)
+│  ├─ diff.ts        Chụp baseline và tính Turn Diff (git & non-git)
+│  ├─ orchestrator.ts  Quản lý chat, đội, trưởng nhóm, chuyền lượt, thảo luận
+│  ├─ plan.ts        Đọc kế hoạch (team-plan) và trạng thái (team-status)
+│  ├─ proc.ts        Tìm binary, spawn an toàn & kill tiến trình con
+│  ├─ quota.ts       Nhận diện hết hạn mức và thời điểm reset
+│  └─ router.ts      Phân loại nhiệm vụ & chọn agent/model/effort
+├─ host/             Controller extension, lưu trữ lịch sử chat & HTML webview
+├─ i18n/             Chuỗi giao diện dùng chung host + webview (vi, en, ru)
+├─ webview/          Giao diện React (Header, Composer, MessageView, StatusStrip)
+│  └─ vendor/        Thành phần SenUI & logo agent (MIT)
+└─ test/             Kiểm thử đơn vị, Windows hardening & Team Lead
+docs/                Tài liệu lưu trữ của bản gốc (upstream)
 ```
+
+## Giấy phép & Ghi nhận
+
+- Mã nguồn phát hành theo giấy phép [MIT](LICENSE).
+- Các thành phần giao diện tích hợp sẵn thuộc [SenUI](src/webview/vendor/senui/LICENSE) và [vnlogos](src/webview/vendor/vnlogos/LICENSE) (MIT).
+- Xem lịch sử thay đổi chi tiết tại [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+Phát triển từ Harness của DimitriyKuschel (MIT) — https://github.com/DimitriyKuschel/harness

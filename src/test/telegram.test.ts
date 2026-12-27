@@ -10,10 +10,11 @@ import { fakeCli } from './helpers';
 import type { ViewState } from '../core/types';
 import { activate } from '../extension';
 import { chunkMarkdown, markdownToHtml } from '../host/telegram/format';
+import { setTelegramFeatureForTest } from '../host/telegram/feature';
 import { Lease } from '../host/telegram/lease';
 import * as vscode from './vscode-mock';
 
-process.env.CODEX_HOME = mkdtempSync(join(tmpdir(), 'harness-codex-'));
+process.env.CODEX_HOME = mkdtempSync(join(tmpdir(), 'dinoroom-codex-'));
 
 test('telegram format: markdown becomes the HTML subset Telegram takes', () => {
   assert.equal(markdownToHtml('## План\n**Важно**: `a<b>` и *курсив*, snake_case_name'), '<b>План</b>\n<b>Важно</b>: <code>a&lt;b&gt;</code> и <i>курсив</i>, snake_case_name');
@@ -37,7 +38,7 @@ test('telegram format: long answers split at line breaks; a split code block is 
 });
 
 test('telegram lease: one window serves the bot; another takes it over on request or when the first is gone', () => {
-  const file = join(mkdtempSync(join(tmpdir(), 'harness-lease-')), 'telegram.lock');
+  const file = join(mkdtempSync(join(tmpdir(), 'dinoroom-lease-')), 'telegram.lock');
   const a = new Lease(file, 'project-a', process.pid);
   const b = new Lease(file, 'project-b', process.ppid);
   assert.equal(a.acquire(), true);
@@ -82,7 +83,7 @@ async function fakeTelegram() {
       }
       const call: Call = { method, body };
       calls.push(call);
-      if (method === 'getMe') return reply({ id: 1, username: 'harness_test_bot' });
+      if (method === 'getMe') return reply({ id: 1, username: 'dinoroom_test_bot' });
       if (method === 'sendMessage') {
         call.id = nextMessage++;
         return reply({ message_id: call.id, date: now(), chat: { id: body.chat_id, type: 'private' }, text: body.text });
@@ -112,7 +113,7 @@ const now = () => Math.floor(Date.now() / 1000);
 
 async function until<T>(fn: () => T | undefined | false, what: string, ms = 10_000): Promise<T> {
   const start = Date.now();
-  for (;;) {
+  for (; ;) {
     const v = fn();
     if (v) return v;
     if (Date.now() - start > ms) throw new Error(`timeout: ${what}`);
@@ -122,16 +123,16 @@ async function until<T>(fn: () => T | undefined | false, what: string, ms = 10_0
 
 test('telegram bridge: link a chat with a one-time code, then watch and steer the team from it', async () => {
   const tg = await fakeTelegram();
-  const root = mkdtempSync(join(tmpdir(), 'harness-tg-'));
+  const root = mkdtempSync(join(tmpdir(), 'dinoroom-tg-'));
   vscode.mock.workspaceDir = join(root, 'project');
   mkdirSync(vscode.mock.workspaceDir);
   vscode.mock.settings = {
-    'harness.agents.claude.path': fakeCli('claude-stream.jsonl'),
-    'harness.agents.codex.path': fakeCli('codex-stream.jsonl'),
-    'harness.agents.gemini.path': fakeCli('gemini-stream.jsonl'),
-    'harness.routing.classifier': 'heuristic',
-    'harness.language': 'ru',
-    'harness.telegram.apiUrl': tg.url,
+    'dinoroom.agents.claude.path': fakeCli('claude-stream.jsonl'),
+    'dinoroom.agents.codex.path': fakeCli('codex-stream.jsonl'),
+    'dinoroom.agents.gemini.path': fakeCli('gemini-stream.jsonl'),
+    'dinoroom.routing.classifier': 'heuristic',
+    'dinoroom.language': 'ru',
+    'dinoroom.telegram.apiUrl': tg.url,
   };
   const context: any = {
     subscriptions: [],
@@ -146,16 +147,17 @@ test('telegram bridge: link a chat with a one-time code, then watch and steer th
   const last = () => webview.posted.filter((m) => m.type === 'state').at(-1)?.state as ViewState | undefined;
   const texts = (chatId = OWNER) => tg.sent(chatId).map((c) => String(c.body.text));
   try {
+    setTelegramFeatureForTest(true);
     // Connect: the token is checked with getMe, then the CEO gets a one-time /start command.
     vscode.mock.inputBox = '123456789:AAFakeTokenForTestsOnly_abcdefghij';
     vscode.mock.infoButton = 'Скопировать команду /start';
     activate(context);
-    vscode.mock.viewProviders.get('harness.chat').resolveWebviewView({ webview, onDidDispose: () => {} });
+    vscode.mock.viewProviders.get('dinoroom.chat').resolveWebviewView({ webview, onDidDispose: () => { } });
     webview.send({ type: 'ready' });
     await until(() => last()?.agents.every((a) => a.installed), 'agents detected');
     assert.equal(last()!.telegram.state, 'off');
-    await vscode.mock.commands.get('harness.telegram.connect')!();
-    assert.equal(await context.secrets.get('harness.telegram.token'), '123456789:AAFakeTokenForTestsOnly_abcdefghij');
+    await vscode.mock.commands.get('dinoroom.telegram.connect')!();
+    assert.equal(await context.secrets.get('dinoroom.telegram.token'), '123456789:AAFakeTokenForTestsOnly_abcdefghij');
     const start = vscode.mock.clipboard;
     assert.match(start, /^\/start [\w-]{12}$/);
     await until(() => last()?.telegram.state === 'pairing', 'waiting for /start');
@@ -164,7 +166,7 @@ test('telegram bridge: link a chat with a one-time code, then watch and steer th
     tg.say('/start 123456', 999);
     tg.say('@codex удали всё', 999);
     tg.say(start);
-    await until(() => texts().some((x) => x.includes('Telegram подключён к Harness')), 'linked');
+    await until(() => texts().some((x) => x.includes('Telegram подключён к DinoRoom')), 'linked');
     await until(() => last()?.telegram.state === 'on', 'linked in the view');
     assert.equal(tg.sent(999).length, 0);
     assert.equal(last()!.conversation.messages.length, 0, "the stranger's message ran nothing");
@@ -172,7 +174,7 @@ test('telegram bridge: link a chat with a one-time code, then watch and steer th
 
     // A task from the phone runs like one typed in the chat; the answer comes back with the message's buttons.
     tg.say('@codex почини парсер');
-    const answer = await until(() => texts().find((x) => x.includes('<b>Codex</b>')), 'codex answer in telegram');
+    const answer = await until(() => texts().find((x) => x.includes('✅ <b>Codex</b>')), 'codex answer in telegram');
     assert.match(answer, /^✅ <b>Codex<\/b> · <code>gpt-6\.1-sol<\/code>\n\nicon\.svg/);
     const codexMsg = last()!.conversation.messages.find((m) => m.agent === 'codex')!;
     const buttons = tg.sent().find((c) => c.body.text === answer)!.body.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data);
@@ -181,7 +183,7 @@ test('telegram bridge: link a chat with a one-time code, then watch and steer th
 
     // Work started in VS Code shows up too, with the CEO's message.
     webview.send({ type: 'send', text: '@claude привет из VS Code', prefs: last()!.prefs });
-    await until(() => texts().some((x) => x.includes('<b>Claude</b>')), 'claude answer in telegram');
+    await until(() => texts().some((x) => x.includes('✅ <b>Claude</b>')), 'claude answer in telegram');
     assert.ok(texts().some((x) => x === '👤 <b>CEO</b>: @claude привет из VS Code'));
 
     // Buttons act like the webview's: a review by another vendor.
@@ -190,7 +192,7 @@ test('telegram bridge: link a chat with a one-time code, then watch and steer th
     assert.ok(tg.calls.some((c) => c.method === 'answerCallbackQuery' && c.body.text === 'Принято'));
 
     // Replying to an agent's message continues with that agent.
-    const claudeTg = tg.sent().find((c) => String(c.body.text).includes('<b>Claude</b>'))!;
+    const claudeTg = tg.sent().find((c) => String(c.body.text).includes('✅ <b>Claude</b>'))!;
     tg.say('а подробнее?', OWNER, { reply_to_message: { message_id: claudeTg.id, date: now(), chat: { id: OWNER, type: 'private' } } });
     await until(() => last()?.conversation.messages.some((m) => m.role === 'user' && m.parts.some((p: any) => p.text === '@claude а подробнее?')), 'reply goes to Claude');
     await until(() => !last()?.running, 'claude answered');
@@ -198,18 +200,18 @@ test('telegram bridge: link a chat with a one-time code, then watch and steer th
     // Settings and pins from the phone reach every view.
     tg.say('/mode team');
     await until(() => last()?.prefs.mode === 'team', 'mode from telegram');
-    tg.say('/model gemini gemini-3.8-flash-low');
-    await until(() => last()?.prefs.models?.gemini === 'gemini-3.8-flash-low', 'pin from telegram');
+    tg.say('/model gemini gemini-helium-low');
+    await until(() => last()?.prefs.models?.gemini === 'gemini-helium-low', 'pin from telegram');
     tg.say('/access full');
     await until(() => texts().some((x) => x.startsWith('⚠️ Полный доступ')), 'full access asks first');
-    assert.equal(last()!.prefs.autonomy, 'auto');
+    assert.equal(last()!.prefs.autonomy, 'readonly');
     tg.tap('P:access:full!');
     await until(() => last()?.prefs.autonomy === 'full', 'full access confirmed');
 
     tg.say('/status');
-    const status = await until(() => texts().find((x) => x.startsWith('🧭 <b>Harness</b> · test-project')), 'status');
-    assert.match(status, /Режим: Команда · Расход лимитов: Баланс · Доступ: Полный доступ · Автопилот: вкл/);
-    assert.match(status, /<b>Gemini<\/b> — свободен · .*📌 <code>gemini-3\.8-flash-low<\/code>/);
+    const status = await until(() => texts().find((x) => x.startsWith('🧭 <b>DinoRoom</b> · test-project')), 'status');
+    assert.match(status, /Режим: Команда · Расход лимитов: Баланс · Доступ: Полный доступ · Автопилот: выкл/);
+    assert.match(status, /<b>Gemini<\/b> — свободен · .*📌 <code>gemini-helium-low<\/code>/);
 
     // A new chat from the phone is announced; old messages are not replayed.
     const before = texts().length;
@@ -217,6 +219,7 @@ test('telegram bridge: link a chat with a one-time code, then watch and steer th
     await until(() => texts().slice(before).includes('🆕 Новый чат'), 'new chat announced');
     await until(() => last()?.conversation.messages.length === 0, 'the views show the new chat');
   } finally {
+    setTelegramFeatureForTest(false);
     for (const d of context.subscriptions) d.dispose?.();
     await tg.close();
   }
@@ -236,14 +239,14 @@ test('telegram bridge: the "who is working" message comes and goes, the plan car
     },
     edit: async (_chat: number, id: number, text: string) => void calls.push({ method: 'edit', text, id }),
     delete: async (_chat: number, id: number) => void calls.push({ method: 'delete', id }),
-    answer: async () => {},
-    setCommands: async () => {},
-    deleteWebhook: async () => {},
+    answer: async () => { },
+    setCommands: async () => { },
+    deleteWebhook: async () => { },
   };
   const conv: any = { id: 'c1', title: 'x', createdAt: 0, updatedAt: 0, sessions: {}, messages: [] };
   let running = false;
   const state = () => ({ conversation: conv, history: [], agents: [], running, queue: [], prefs: { mode: 'auto', profile: 'balanced', autonomy: 'auto', autopilot: true }, workspace: 'w', trusted: true, locale: 'ru', telegram: { state: 'on' } }) as any;
-  const bridge = new TelegramBridge({ bot, host: { state, post: async () => {} }, log: { info: () => {}, error: () => {} }, chatId: OWNER, onPaired: () => {}, onUnauthorized: () => {} });
+  const bridge = new TelegramBridge({ bot, host: { state, post: async () => { } }, log: { info: () => { }, error: () => { } }, chatId: OWNER, onPaired: () => { }, onUnauthorized: () => { } });
   const settle = async () => {
     bridge.schedule();
     await new Promise((r) => setTimeout(r, 450));

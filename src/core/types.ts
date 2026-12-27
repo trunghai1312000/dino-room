@@ -20,6 +20,9 @@ export type Domain = (typeof DOMAINS)[number];
 export type Autonomy = 'readonly' | 'auto' | 'full';
 /** How the CEO's message is handled. */
 export type Mode = 'auto' | 'team' | 'brainstorm';
+/** Who leads Team mode: 'auto' picks automatically, or a specific agent. */
+export const TEAM_LEAD_OPTIONS = ['auto', 'gemini', 'claude', 'codex'] as const;
+export type TeamLead = (typeof TEAM_LEAD_OPTIONS)[number];
 /** Spend profile: shifts the routed tier down (eco) or up (max). */
 export type Profile = 'eco' | 'balanced' | 'max';
 
@@ -123,6 +126,8 @@ export interface ToolPart {
   name: string;
   detail?: string;
   status: 'running' | 'ok' | 'error';
+  startedAt?: number;
+  endedAt?: number;
 }
 export interface TextPart {
   type: 'text';
@@ -171,10 +176,21 @@ export interface PlanTask {
   /** A model the lead asked for (the CEO's pin still wins); otherwise the tier decides. */
   model?: string;
   status: TaskStatus;
+  /** When the task began executing (ms since epoch), for live Run Board clocks. */
+  startedAt?: number;
   /** The message that executes the task. */
   messageId?: string;
 }
 export type MessageStatus = 'routing' | 'streaming' | 'done' | 'error' | 'stopped';
+
+export interface FileDiff {
+  /** Workspace-relative path using forward slashes. */
+  path: string;
+  before: string;
+  after: string;
+  added: number;
+  removed: number;
+}
 
 export interface ChatMessage {
   id: string;
@@ -205,6 +221,8 @@ export interface ChatMessage {
   error?: string;
   /** The run failed because the agent's subscription quota is spent. */
   outOfQuota?: boolean;
+  /** Files modified during this turn, relative to the pre-turn baseline. */
+  diffs?: FileDiff[];
   createdAt: number;
   endedAt?: number;
 }
@@ -230,6 +248,8 @@ export interface Prefs {
   autonomy: Autonomy;
   /** Team runs keep iterating (plan → tasks → check) until the lead says the goal is reached. */
   autopilot: boolean;
+  /** Who leads Team mode ('auto' picks automatically). */
+  teamLead?: TeamLead;
   /** Models the CEO pinned: every run of that agent uses it instead of the tier's model. */
   models?: Partial<Record<AgentId, string>>;
 }

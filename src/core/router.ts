@@ -1,6 +1,6 @@
 import { t } from '../i18n';
 import { prompts } from './prompts';
-import { exhaustedUntil } from './quota';
+import { QUOTA_EXHAUSTED_PERCENT, exhaustedUntil } from './quota';
 import {
   AGENT_LABELS,
   DOMAINS,
@@ -60,9 +60,6 @@ const CLASSIFIER_SCHEMA = {
   required: ['tier', 'domain', 'needsChanges', 'team', 'reason'],
   additionalProperties: false,
 };
-
-/** Agents above this share of any quota window are skipped when others are available. */
-const EXHAUSTED = 97;
 
 export class Router {
   constructor(
@@ -175,7 +172,7 @@ export class Router {
     return TIERS.map((tier) => `${tier} → ${this.modelFor(agent, tier).model ?? 'default'}`).join(', ');
   }
 
-  /** `harness.strengths` over the built-in descriptions in the UI language. */
+  /** `dinoroom.strengths` over the built-in descriptions in the UI language. */
   private strengths(): Record<AgentId, string> {
     return { ...prompts().strengths, ...this.config().strengths };
   }
@@ -220,7 +217,7 @@ export function effectiveUsage(l: AgentLimits | undefined, now = Date.now() / 10
 export function quotaPenalty(l: AgentLimits | undefined): number {
   const u = effectiveUsage(l);
   let p = u / 60;
-  if (u >= EXHAUSTED) p += 100;
+  if (u >= QUOTA_EXHAUSTED_PERCENT) p += 100;
   else if (u >= 85) p += 3;
   return p;
 }
@@ -234,56 +231,70 @@ const CHANGE = rx([
   'внедри', 'настрой', 'перепиши', 'сгенерируй', 'подключи', 'implement', 'add', 'fix', 'create', 'write', 'refactor',
   'update', 'remove', 'rename', 'build', 'generate', 'make', 'change', 'delete', 'edit', 'rewrite', 'replace', 'configure',
   'set up', 'install', 'integrate', 'convert',
+  'sửa', 'thêm', 'tạo', 'viết', 'xoá', 'xóa', 'đổi tên', 'cập nhật', 'cấu hình', 'cài đặt', 'tích hợp', 'chuyển đổi',
+  'viết lại', 'thay thế', 'triển khai', 'dựng', 'làm giúp', 'chỉnh',
 ]);
 const HARD = rx([
   'архитектур', 'спроектир', 'рефактор', 'миграц', 'оптимизир', 'безопасн', 'уязвим', 'производительн', 'масштабир',
   'с нуля', 'весь проект', 'всего проекта', 'race', 'concurren', 'architect', 'security', 'performance', 'migrat',
   'refactor', 'optimi', 'vulnerab', 'scalab', 'from scratch', 'whole project', 'entire project', 'whole codebase', 'entire codebase',
+  'kiến trúc', 'bảo mật', 'lỗ hổng', 'hiệu năng', 'tối ưu', 'tối ưu hoá', 'mở rộng', 'từ đầu', 'toàn bộ dự án',
+  'toàn bộ codebase', 'đồng thời', 'di chuyển dữ liệu',
 ]);
-// "не критично" / "not critical" says the opposite.
-const CRITICAL = /(?<![\p{L}\p{N}])(?<!(?:не|not)\s+)(?:критич|critical)/iu;
+// "не критично" / "not critical" / "không nghiêm trọng" says the opposite.
+const CRITICAL = /(?<![\p{L}\p{N}])(?<!(?:не|not|không)\s+)(?:критич|critical|nghiêm trọng|khẩn cấp|quan trọng nhất)/iu;
 const TEAM = rx([
   'распредели', 'распределите', 'раздай', 'раздайте', 'всей командой', 'кто за что', 'по ролям', 'split the work', 'split up the work',
   'divide the work', 'distribute the work', 'whole team', 'entire team', 'among yourselves', 'between yourselves', 'who does what',
+  'chia việc', 'phân công', 'cả đội', 'cả nhóm', 'mọi người cùng', 'theo vai trò', 'tất cả cùng',
 ]);
 const SMALL_TALK = rx([
   'привет', 'спасибо', 'ок', 'окей', 'понял', 'супер', 'отлично', 'ясно', 'hi', 'hello', 'hey', 'thanks', 'thank you', 'thx', 'ok',
   'got it', 'understood', 'great', 'awesome', 'perfect', 'cool',
+  'chào', 'xin chào', 'cảm ơn', 'cám ơn', 'hiểu rồi', 'ổn', 'được rồi', 'tuyệt', 'hay quá',
 ]);
 
 const DOMAIN_WORDS: [Domain, RegExp][] = [
   ['design', rx([
     'дизайн', 'график', 'иконк', 'логотип', 'изображен', 'картинк', 'иллюстрац', 'баннер', '3d', 'blender', 'svg', 'figma', 'палитр', 'макет',
     'graphic', 'icon', 'logo', 'image', 'picture', 'illustrat', 'banner', 'palette', 'mockup', 'mock-up', 'visual',
+    'thiết kế', 'đồ hoạ', 'đồ họa', 'biểu tượng', 'hình ảnh', 'minh hoạ', 'bảng màu', 'bố cục',
   ])],
   ['marketing', rx([
     'маркетинг', 'seo', 'сео', 'реклам', 'продвижен', 'воронк', 'аудитори', 'позиционир', 'бренд', 'контент-план', 'smm', 'конверси',
     'marketing', 'advertis', 'promotion', 'funnel', 'audience', 'positioning', 'brand', 'content plan', 'conversion', 'campaign', 'go-to-market',
+    'quảng cáo', 'thương hiệu', 'khách hàng mục tiêu', 'chiến dịch', 'chuyển đổi', 'truyền thông', 'ra mắt',
   ])],
   ['research', rx([
     'исследу', 'исследован', 'изучи', 'сравни', 'рынок', 'рынка', 'конкурент', 'источник', 'research', 'найди информац',
     'investigat', 'compare', 'comparison', 'market research', 'competitor', 'sources', 'find information', 'look up',
+    'nghiên cứu', 'tìm hiểu', 'so sánh', 'thị trường', 'đối thủ', 'nguồn tham khảo', 'tra cứu',
   ])],
   ['data', rx([
     'данных', 'данные', 'sql', 'аналитик', 'метрик', 'таблиц', 'csv', 'dataset', 'статистик',
     'data', 'analytics', 'metric', 'table', 'statistic', 'spreadsheet', 'pandas', 'dashboard',
+    'dữ liệu', 'phân tích', 'chỉ số', 'bảng tính', 'thống kê', 'biểu đồ',
   ])],
   ['frontend', rx([
     'ui', 'ux', 'интерфейс', 'вёрстк', 'верстк', 'css', 'react', 'vue', 'компонент', 'кнопк', 'страниц', 'tailwind', 'html', 'layout',
     'interface', 'component', 'button', 'page', 'frontend', 'front-end', 'responsive', 'svelte', 'angular', 'nuxt',
+    'giao diện', 'nút bấm', 'trang web', 'đáp ứng', 'thành phần',
   ])],
   ['writing', rx([
     'текст', 'стать', 'пост', 'документац', 'readme', 'перевед', 'переведи', 'письмо', 'описани',
     'text', 'article', 'blog', 'documentation', 'docs', 'translat', 'letter', 'email', 'description', 'essay', 'copywriting',
+    'bài viết', 'tài liệu', 'dịch', 'bản dịch', 'mô tả', 'viết bài', 'nội dung', 'soạn thảo',
   ])],
   ['planning', rx([
     'план', 'роадмап', 'roadmap', 'этап', 'сроки', 'декомпоз', 'спецификац', 'требован', 'приоритет',
     'plan', 'milestone', 'deadline', 'timeline', 'decompos', 'specification', 'requirement', 'priorit', 'estimat',
+    'kế hoạch', 'lộ trình', 'giai đoạn', 'tiến độ', 'ưu tiên', 'đặc tả', 'yêu cầu', 'ước lượng',
   ])],
   ['code', rx([
     'код', 'функци', 'класс', 'баг', 'ошибк', 'тест', 'api', 'endpoint', 'бэкенд', 'backend', 'сервер', 'компил', 'сборк', 'deploy', 'docker',
     'скрипт', 'репозитор', 'git', 'code', 'function', 'class', 'bug', 'error', 'test', 'server', 'compil', 'build', 'script', 'repo', 'debug',
     'exception', 'crash', 'typescript', 'python', 'golang', 'rust', 'java',
+    'mã nguồn', 'hàm', 'lớp', 'lỗi', 'kiểm thử', 'máy chủ', 'biên dịch', 'đóng gói', 'triển khai', 'gỡ lỗi',
   ])],
 ];
 

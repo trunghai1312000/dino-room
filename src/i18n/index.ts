@@ -1,13 +1,14 @@
 import { en, type Strings } from './en';
 import { ru } from './ru';
+import { vi } from './vi';
 
-export type Locale = 'en' | 'ru';
+export type Locale = 'en' | 'ru' | 'vi';
 export type { Strings };
 
-const STRINGS: Record<Locale, Strings> = { en, ru };
-let current: Locale = 'en';
+const STRINGS: Record<Locale, Strings> = { en, ru, vi };
+let current: Locale = 'vi';
 
-/** The host sets the language from `harness.language` / VS Code's display language; the webview gets it with each state. */
+/** The host sets the language from `dinoroom.language` / VS Code's display language; the webview gets it with each state. */
 export function setLocale(l: Locale): void {
   current = l;
 }
@@ -21,10 +22,16 @@ export function t(): Strings {
   return STRINGS[current];
 }
 
-/** `harness.language` → a supported locale; `auto` follows VS Code's display language. */
+/** `dinoroom.language` → a supported locale (defaults to `vi`); `auto` follows VS Code's display language. */
 export function resolveLocale(setting: string | undefined, display: string): Locale {
-  if (setting === 'en' || setting === 'ru') return setting;
-  return display.toLowerCase().startsWith('ru') ? 'ru' : 'en';
+  if (setting === 'en' || setting === 'ru' || setting === 'vi') return setting;
+  if (setting === 'auto') {
+    const lower = display.toLowerCase();
+    if (lower.startsWith('ru')) return 'ru';
+    if (lower.startsWith('vi')) return 'vi';
+    return 'en';
+  }
+  return 'vi';
 }
 
 /** "resets at 21:05" today, "resets 1 Nov, 21:05" later. */

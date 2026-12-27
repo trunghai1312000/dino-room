@@ -72,8 +72,33 @@ export function localTime(now: Date, mon?: string, day?: string, hour?: string, 
   return Math.floor(d.getTime() / 1000);
 }
 
+/** Agents above this share of any quota window are skipped when others are available. */
+export const QUOTA_EXHAUSTED_PERCENT = 97;
+
 /** When an agent whose run hit the quota may work again (unix seconds); undefined if it may now. */
 export function exhaustedUntil(l: AgentLimits | undefined, now = Date.now() / 1000): number | undefined {
   const until = l?.exhausted?.until;
   return until && until > now ? until : undefined;
+}
+
+/** Whether an agent is effectively out of quota (explicit exhaustion error or live window >= 97%). */
+export function quotaExhaustedReset(
+  l: AgentLimits | undefined,
+  now = Date.now() / 1000,
+): { exhausted: boolean; resetsAt?: number } {
+  const until = exhaustedUntil(l, now);
+  if (until) return { exhausted: true, resetsAt: until };
+  if (!l) return { exhausted: false };
+
+  let exhausted = false;
+  let resetsAt: number | undefined;
+  for (const w of [l.fiveHour, l.weekly]) {
+    if (!w) continue;
+    if (w.resetsAt && w.resetsAt < now) continue;
+    if (w.usedPercent >= QUOTA_EXHAUSTED_PERCENT) {
+      exhausted = true;
+      if (w.resetsAt && (resetsAt === undefined || w.resetsAt > resetsAt)) resetsAt = w.resetsAt;
+    }
+  }
+  return exhausted ? { exhausted: true, resetsAt } : { exhausted: false };
 }

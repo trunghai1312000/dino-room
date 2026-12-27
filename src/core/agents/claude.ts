@@ -6,10 +6,10 @@ import type { AgentAdapter, AgentEvent, AgentLimits, AgentStatus, LimitWindow, R
 import { type Logger, nullLogger, resolveBinary, runJsonl, runText, truncate, tryParseJson } from '../proc';
 import { localTime } from '../quota';
 
-const READONLY_COMMANDS = ['git status', 'git diff', 'git log', 'git show', 'git branch', 'ls', 'find', 'cat', 'head', 'tail', 'wc', 'rg', 'grep', 'tree', 'pwd'];
+export const READONLY_COMMANDS = ['git status', 'git diff', 'git log', 'git show', 'git branch', 'ls', 'cat', 'head', 'tail', 'wc', 'rg', 'grep', 'tree', 'pwd'];
 // Opening and reading pages only: clicks, typing and page scripts would act in the user's signed-in Chrome.
 const READONLY_BROWSER = ['tabs_context_mcp', 'tabs_create_mcp', 'navigate', 'get_page_text', 'read_page', 'find', 'read_console_messages', 'read_network_requests'];
-const READONLY_TOOLS = [
+export const READONLY_TOOLS = [
   'Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch',
   ...READONLY_COMMANDS.map((c) => `Bash(${c}:*)`),
   ...READONLY_BROWSER.map((t) => `mcp__claude-in-chrome__${t}`),
@@ -268,7 +268,7 @@ export function describeTool(name: string, input: any, cwd: string): string | un
 export function shortPath(p: string, cwd: string): string {
   if (!isAbsolute(p)) return p;
   const r = relative(cwd, p);
-  if (!r.startsWith('..')) return r || '.';
+  if (!r.startsWith('..') && !isAbsolute(r)) return r.replace(/\\/g, '/') || '.';
   const home = homedir();
   return p.startsWith(home) ? `~${p.slice(home.length)}` : p;
 }

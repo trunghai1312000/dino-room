@@ -4,6 +4,7 @@ import {
   AGENT_LABELS,
   type AgentId,
   type ChatMessage,
+  type FileDiff,
   type MessageKind,
   type Part,
   type PlanTask,
@@ -14,8 +15,13 @@ import {
   messageText,
 } from '../../core/types';
 import { t } from '../../i18n';
-import { AGENT_SHORT, cx, formatDuration, formatTokens, isFileTool, toolIcon } from '../util';
+import { cx, formatDuration, formatTokens, isFileTool } from '../util';
+import { CodeDiff } from '../vendor/senui/code-diff';
+import { RunBoard, type Run, type RunStatus } from '../vendor/senui/run-board';
+import { ThinkingIndicator } from '../vendor/senui/thinking-indicator';
+import { ToolSteps, type ToolStep } from '../vendor/senui/tool-steps';
 import { post } from '../vscode';
+import { AgentAvatar } from './AgentAvatar';
 import { Markdown } from './Markdown';
 
 const TEAM_STATUS_ICONS: Record<TeamStatus['status'], string> = {
@@ -24,13 +30,13 @@ const TEAM_STATUS_ICONS: Record<TeamStatus['status'], string> = {
   blocked: 'question',
 };
 
-const TASK_STATUS_ICONS: Record<TaskStatus, string> = {
-  pending: 'circle-large-outline',
-  running: 'loading codicon-modifier-spin',
-  done: 'pass-filled',
-  error: 'error',
-  stopped: 'debug-stop',
-  skipped: 'circle-slash',
+const RUN_STATUS_MAP: Record<TaskStatus, RunStatus> = {
+  pending: 'scheduled',
+  running: 'running',
+  done: 'done',
+  error: 'failed',
+  stopped: 'paused',
+  skipped: 'paused',
 };
 
 interface Props {
@@ -41,6 +47,8 @@ interface Props {
   /** Agents whose last run hit the quota: retrying their failed work goes to a colleague. */
   outOfQuota: ReadonlySet<AgentId>;
 }
+
+export const isLeadMessage = (kind?: MessageKind): boolean => kind === 'plan' || kind === 'report';
 
 export function MessageView({ message, busy, canReview, outOfQuota }: Props) {
   if (message.role === 'user') return <UserMessage message={message} />;
@@ -79,28 +87,42 @@ function AgentMessage({ message: m, busy, canReview, outOfQuota }: Props) {
 
   return (
     <div className={cx('msg', 'agent', agent && `agent-${agent}`, m.kind === 'synthesis' && 'synthesis', m.status === 'error' && 'failed')}>
-      <div className={cx('avatar', live && 'pulse')}>
-        {agent ? AGENT_SHORT[agent] : <i className="codicon codicon-loading codicon-modifier-spin" />}
-      </div>
       <div className="msg-body">
         <div className="msg-head">
+          {agent ? (
+            <AgentAvatar agent={agent} size="small" className={live ? 'pulse' : undefined} />
+          ) : (
+            <div className={cx('avatar', 'small', live && 'pulse')}>
+              <i className="codicon codicon-loading codicon-modifier-spin" />
+            </div>
+          )}
           <span className="msg-name">{agent ? AGENT_LABELS[agent] : s.router}</span>
+          {isLeadMessage(m.kind) && (
+            <span className="lead-badge">
+              <i className="codicon codicon-star-full" />
+              {s.leadBadge}
+            </span>
+          )}
           {kindLabel && <span className="kind-badge">{kindLabel}</span>}
           {m.route && <RouteChip route={m.route} />}
         </div>
         {m.subtitle && <div className="msg-subtitle">{m.subtitle}</div>}
 
-        {m.status === 'routing' && <div className="thinking">{s.routing}</div>}
+        {m.status === 'routing' && (
+          <ThinkingIndicator thinking variant="spark" label={s.routing} color="var(--accent)" />
+        )}
         {m.route && (m.route.via === 'llm' || m.route.via === 'heuristic') && <RouteReason route={m.route} />}
 
         <div className={cx('msg-content', collapsible && !expanded && 'collapsed')}>
           <Parts parts={parts} live={live} />
         </div>
         {isPlan && live && raw.includes('```team-') && (
-          <div className="thinking">
-            {raw.includes('```team-plan') ? s.assigning : s.summing}
-            <span className="dots" />
-          </div>
+          <ThinkingIndicator
+            thinking
+            variant="dots"
+            label={raw.includes('```team-plan') ? s.assigning : s.summing}
+            color="var(--agent, var(--accent))"
+          />
         )}
         {m.teamStatus && (
           <div className={cx('team-status', m.teamStatus.status)}>
@@ -110,6 +132,7 @@ function AgentMessage({ message: m, busy, canReview, outOfQuota }: Props) {
           </div>
         )}
         {m.plan && <PlanCard tasks={m.plan} title={m.kind === 'report' ? s.nextIteration((m.iteration ?? 1) + 1) : undefined} />}
+        {m.diffs && m.diffs.length > 0 && <DiffGroup diffs={m.diffs} />}
         {collapsible && (
           <button className="link-button" onClick={() => setExpanded((v) => !v)}>
             {expanded ? s.collapse : s.expand}
@@ -117,9 +140,7 @@ function AgentMessage({ message: m, busy, canReview, outOfQuota }: Props) {
         )}
 
         {m.status === 'streaming' && !text && !m.parts.some((p) => p.type === 'tool' && p.status === 'running') && (
-          <div className="thinking">
-            {s.thinking}<span className="dots" />
-          </div>
+          <ThinkingIndicator thinking variant="spark" label={s.thinking} color="var(--agent, var(--accent))" />
         )}
         {live && <Elapsed since={m.createdAt} />}
 
@@ -188,15 +209,36 @@ function Parts({ parts, live }: { parts: Part[]; live: boolean }) {
 }
 
 function ToolGroup({ tools, live }: { tools: ToolPart[]; live: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(live);
+  useEffect(() => {
+    if (live) setOpen(true);
+  }, [live]);
   const running = tools.filter((t) => t.status === 'running');
   const failed = tools.filter((t) => t.status === 'error').length;
   const current = running[running.length - 1] ?? (live ? tools[tools.length - 1] : undefined);
   const s = t().message;
 
+  const steps: ToolStep[] = tools.map((tool) => ({
+    id: tool.id,
+    status: tool.status === 'ok' ? 'done' : tool.status,
+    title: tool.detail ? tool.detail : tool.name,
+    tool: tool.detail ? tool.name : undefined,
+    duration: tool.startedAt !== undefined && tool.endedAt !== undefined ? Math.max(0, tool.endedAt - tool.startedAt) : undefined,
+    detail:
+      tool.detail !== undefined
+        ? isFileTool(tool.name)
+          ? (
+            <button type="button" className="tool-detail file-ref" onClick={() => post({ type: 'openFile', path: tool.detail! })}>
+              {tool.detail}
+            </button>
+          )
+          : tool.detail
+        : undefined,
+  }));
+
   return (
     <div className={cx('tool-group', open && 'open')}>
-      <button className="tool-summary" onClick={() => setOpen((v) => !v)}>
+      <button type="button" className="tool-summary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <i className={cx('codicon', open ? 'codicon-chevron-down' : 'codicon-chevron-right')} />
         {current ? (
           <>
@@ -212,29 +254,84 @@ function ToolGroup({ tools, live }: { tools: ToolPart[]; live: boolean }) {
         )}
       </button>
       {open && (
-        <ul className="tool-list">
-          {tools.map((t) => (
-            <li key={t.id} className={cx('tool', t.status)}>
-              <i className={cx('codicon', `codicon-${toolIcon(t.name)}`)} />
-              <span className="tool-name">{t.name}</span>
-              {t.detail &&
-                (isFileTool(t.name) ? (
-                  <button className="tool-detail file-ref" onClick={() => post({ type: 'openFile', path: t.detail! })}>
-                    {t.detail}
-                  </button>
-                ) : (
-                  <span className="tool-detail">{t.detail}</span>
-                ))}
-              <i
-                className={cx(
-                  'codicon',
-                  'tool-status',
-                  t.status === 'running' ? 'codicon-loading codicon-modifier-spin' : t.status === 'ok' ? 'codicon-check' : 'codicon-error',
+        <div className="tool-steps-wrap">
+          <ToolSteps steps={steps} color="var(--agent, var(--accent))" dense statusText={s.toolStatus} label={s.tools(tools.length)} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DiffGroup({ diffs }: { diffs: FileDiff[] }) {
+  const [open, setOpen] = useState(false);
+  const [openFiles, setOpenFiles] = useState<Set<string>>(() => (diffs.length === 1 ? new Set([diffs[0].path]) : new Set()));
+  const s = t().message.diff;
+  const totalAdded = diffs.reduce((sum, d) => sum + d.added, 0);
+  const totalRemoved = diffs.reduce((sum, d) => sum + d.removed, 0);
+  const toggleFile = (path: string) =>
+    setOpenFiles((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+
+  return (
+    <div className={cx('diff-group', open && 'open')}>
+      <button type="button" className="diff-summary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <i className={cx('codicon', open ? 'codicon-chevron-down' : 'codicon-chevron-right')} />
+        <i className="codicon codicon-diff" />
+        <span className="diff-summary-label">{s.filesChanged(diffs.length)}</span>
+        <span className="diff-summary-stat">
+          <span className="add">+{totalAdded}</span>
+          <span className="del">−{totalRemoved}</span>
+        </span>
+      </button>
+      {open && (
+        <div className="diff-list">
+          {diffs.map((d) => {
+            const expanded = diffs.length === 1 || openFiles.has(d.path);
+            if (diffs.length === 1) {
+              return (
+                <CodeDiff
+                  key={d.path}
+                  before={d.before}
+                  after={d.after}
+                  filename={d.path}
+                  wrap={false}
+                  labels={s}
+                  onCopy={(text) => post({ type: 'copy', text })}
+                  onOpenFile={(path) => post({ type: 'openFile', path })}
+                />
+              );
+            }
+            return (
+              <div key={d.path} className="diff-file">
+                <button type="button" className="diff-file-head" aria-expanded={expanded} onClick={() => toggleFile(d.path)}>
+                  <i className={cx('codicon', expanded ? 'codicon-chevron-down' : 'codicon-chevron-right')} />
+                  <span className="diff-file-path" title={d.path}>
+                    {d.path}
+                  </span>
+                  <span className="diff-summary-stat">
+                    <span className="add">+{d.added}</span>
+                    <span className="del">−{d.removed}</span>
+                  </span>
+                </button>
+                {expanded && (
+                  <CodeDiff
+                    before={d.before}
+                    after={d.after}
+                    filename={d.path}
+                    wrap={false}
+                    labels={s}
+                    onCopy={(text) => post({ type: 'copy', text })}
+                    onOpenFile={(path) => post({ type: 'openFile', path })}
+                  />
                 )}
-              />
-            </li>
-          ))}
-        </ul>
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );
@@ -243,39 +340,28 @@ function ToolGroup({ tools, live }: { tools: ToolPart[]; live: boolean }) {
 function PlanCard({ tasks, title }: { tasks: PlanTask[]; title?: string }) {
   const s = t().message;
   const done = tasks.filter((task) => task.status === 'done').length;
+  const runs: Run[] = tasks.map((task, i) => {
+    const deps = task.dependsOn.map((d) => tasks.findIndex((x) => x.id === d) + 1).filter((n) => n > 0);
+    return {
+      id: task.id,
+      title: `${i + 1}. ${task.title}`,
+      status: RUN_STATUS_MAP[task.status],
+      note: [AGENT_LABELS[task.agent], task.scope, deps.length ? s.after(deps.join(', ')) : ''].filter(Boolean).join(' · '),
+      startedAt: task.startedAt,
+    };
+  });
+  const msgById = new Map(tasks.map((task) => [task.id, task.messageId]));
   return (
-    <div className="plan-card">
-      <div className="plan-head">
-        <i className="codicon codicon-checklist" />
-        {title ?? s.teamTasks} · {done}/{tasks.length}
-      </div>
-      <ul className="plan-tasks">
-        {tasks.map((t, i) => {
-          const status = s.taskStatus[t.status];
-          const deps = t.dependsOn.map((d) => tasks.findIndex((x) => x.id === d) + 1).filter((n) => n > 0);
-          const meta = [t.scope, deps.length ? s.after(deps.join(', ')) : ''].filter(Boolean).join(' · ');
-          return (
-            <li key={t.id} className={cx('plan-task', t.status, `agent-${t.agent}`)}>
-              <i className={`codicon codicon-${TASK_STATUS_ICONS[t.status]} task-status`} title={status} />
-              <span className="avatar small" title={AGENT_LABELS[t.agent]}>
-                {AGENT_SHORT[t.agent]}
-              </span>
-              <div className="task-text">
-                <button
-                  className="task-title"
-                  disabled={!t.messageId}
-                  title={t.messageId ? s.goToTask : status}
-                  onClick={() => document.getElementById(`msg-${t.messageId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                >
-                  {i + 1}. {t.title}
-                </button>
-                {meta && <span className="task-meta">{meta}</span>}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+    <RunBoard
+      runs={runs}
+      title={`${title ?? s.teamTasks} · ${done}/${tasks.length}`}
+      labels={s.runBoard}
+      needsFirst={false}
+      onOpen={(run) => {
+        const msgId = msgById.get(run.id);
+        if (msgId) document.getElementById(`msg-${msgId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }}
+    />
   );
 }
 

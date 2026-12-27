@@ -1,17 +1,9 @@
 {
-  "name": "harness",
-  "displayName": "Harness — AI Team",
+  "name": "dinoroom",
+  "displayName": "DinoRoom",
   "description": "%description%",
-  "version": "0.1.0",
-  "publisher": "DimitriyKuschel",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/DimitriyKuschel/harness.git"
-  },
-  "homepage": "https://github.com/DimitriyKuschel/harness#readme",
-  "bugs": {
-    "url": "https://github.com/DimitriyKuschel/harness/issues"
-  },
+  "version": "0.1.1",
+  "publisher": "dinoroom",
   "private": true,
   "license": "MIT",
   "icon": "media/icon.png",
@@ -46,9 +38,9 @@
       "supported": "limited",
       "description": "%untrusted.description%",
       "restrictedConfigurations": [
-        "harness.agents.claude.path",
-        "harness.agents.codex.path",
-        "harness.agents.gemini.path"
+        "dinoroom.agents.claude.path",
+        "dinoroom.agents.codex.path",
+        "dinoroom.agents.gemini.path"
       ]
     }
   },
@@ -56,166 +48,170 @@
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "harness",
-          "title": "AI Team",
+          "id": "dinoroom",
+          "title": "DinoRoom",
           "icon": "media/icon.svg"
         }
       ]
     },
     "views": {
-      "harness": [
+      "dinoroom": [
         {
           "type": "webview",
-          "id": "harness.chat",
-          "name": "Team"
+          "id": "dinoroom.chat",
+          "name": "DinoRoom"
         }
       ]
     },
     "commands": [
       {
-        "command": "harness.newChat",
+        "command": "dinoroom.newChat",
         "title": "%command.newChat%",
-        "category": "Harness",
+        "category": "DinoRoom",
         "icon": "$(add)"
       },
       {
-        "command": "harness.openInEditor",
+        "command": "dinoroom.openInEditor",
         "title": "%command.openInEditor%",
-        "category": "Harness",
+        "category": "DinoRoom",
         "icon": "$(link-external)"
       },
       {
-        "command": "harness.refreshAgents",
+        "command": "dinoroom.refreshAgents",
         "title": "%command.refreshAgents%",
-        "category": "Harness",
+        "category": "DinoRoom",
         "icon": "$(refresh)"
       },
       {
-        "command": "harness.showLog",
+        "command": "dinoroom.showLog",
         "title": "%command.showLog%",
-        "category": "Harness",
+        "category": "DinoRoom",
         "icon": "$(output)"
       },
       {
-        "command": "harness.telegram.connect",
+        "command": "dinoroom.telegram.connect",
         "title": "%command.telegramConnect%",
-        "category": "Harness",
+        "category": "DinoRoom",
         "icon": "$(device-mobile)"
       },
       {
-        "command": "harness.telegram.disconnect",
+        "command": "dinoroom.telegram.disconnect",
         "title": "%command.telegramDisconnect%",
-        "category": "Harness"
+        "category": "DinoRoom"
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "dinoroom.telegram.connect",
+          "when": "false"
+        },
+        {
+          "command": "dinoroom.telegram.disconnect",
+          "when": "false"
+        }
+      ],
       "view/title": [
         {
-          "command": "harness.newChat",
-          "when": "view == harness.chat",
+          "command": "dinoroom.newChat",
+          "when": "view == dinoroom.chat",
           "group": "navigation@1"
         },
         {
-          "command": "harness.openInEditor",
-          "when": "view == harness.chat",
+          "command": "dinoroom.openInEditor",
+          "when": "view == dinoroom.chat",
           "group": "navigation@2"
         },
         {
-          "command": "harness.refreshAgents",
-          "when": "view == harness.chat",
+          "command": "dinoroom.refreshAgents",
+          "when": "view == dinoroom.chat",
           "group": "overflow@1"
         },
         {
-          "command": "harness.showLog",
-          "when": "view == harness.chat",
+          "command": "dinoroom.showLog",
+          "when": "view == dinoroom.chat",
           "group": "overflow@2"
         },
         {
-          "command": "harness.telegram.connect",
-          "when": "view == harness.chat",
+          "command": "dinoroom.telegram.connect",
+          "when": "false && view == dinoroom.chat",
           "group": "overflow@3"
         }
       ]
     },
     "configuration": {
-      "title": "Harness",
+      "title": "DinoRoom",
       "properties": {
-        "harness.language": {
+        "dinoroom.language": {
           "type": "string",
           "enum": [
             "auto",
             "en",
-            "ru"
+            "ru",
+            "vi"
           ],
           "enumDescriptions": [
             "%config.language.auto%",
             "%config.language.en%",
-            "%config.language.ru%"
+            "%config.language.ru%",
+            "%config.language.vi%"
           ],
-          "default": "auto",
+          "default": "vi",
           "markdownDescription": "%config.language%"
         },
-        "harness.agents.claude.enabled": {
+        "dinoroom.agents.claude.enabled": {
           "type": "boolean",
           "default": true,
           "description": "%config.agents.claude.enabled%"
         },
-        "harness.agents.claude.path": {
+        "dinoroom.agents.claude.path": {
           "type": "string",
           "default": "claude",
+          "scope": "application",
           "description": "%config.agents.claude.path%"
         },
-        "harness.agents.claude.chrome": {
+        "dinoroom.agents.claude.chrome": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "%config.agents.claude.chrome%"
         },
-        "harness.agents.codex.enabled": {
+        "dinoroom.agents.codex.enabled": {
           "type": "boolean",
           "default": true,
           "description": "%config.agents.codex.enabled%"
         },
-        "harness.agents.codex.path": {
+        "dinoroom.agents.codex.path": {
           "type": "string",
           "default": "codex",
+          "scope": "application",
           "description": "%config.agents.codex.path%"
         },
-        "harness.agents.gemini.enabled": {
+        "dinoroom.agents.gemini.enabled": {
           "type": "boolean",
           "default": true,
           "description": "%config.agents.gemini.enabled%"
         },
-        "harness.agents.gemini.path": {
+        "dinoroom.agents.gemini.path": {
           "type": "string",
           "default": "agy",
+          "scope": "application",
           "description": "%config.agents.gemini.path%"
         },
-        "harness.team.maxIterations": {
+        "dinoroom.team.maxIterations": {
           "type": "number",
           "default": 5,
           "minimum": 1,
           "maximum": 30,
           "markdownDescription": "%config.team.maxIterations%"
         },
-        "harness.team.maxHandoffs": {
+        "dinoroom.team.maxHandoffs": {
           "type": "number",
           "default": 6,
           "minimum": 0,
           "maximum": 30,
           "markdownDescription": "%config.team.maxHandoffs%"
         },
-        "harness.telegram.enabled": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "%config.telegram.enabled%"
-        },
-        "harness.telegram.apiUrl": {
-          "type": "string",
-          "default": "https://api.telegram.org",
-          "scope": "application",
-          "markdownDescription": "%config.telegram.apiUrl%"
-        },
-        "harness.routing.classifier": {
+        "dinoroom.routing.classifier": {
           "type": "string",
           "enum": [
             "llm",
@@ -228,7 +224,7 @@
           "default": "llm",
           "description": "%config.routing.classifier%"
         },
-        "harness.routing.affinity": {
+        "dinoroom.routing.affinity": {
           "type": "object",
           "description": "%config.routing.affinity%",
           "default": {
@@ -279,7 +275,7 @@
             ]
           }
         },
-        "harness.models": {
+        "dinoroom.models": {
           "type": "object",
           "description": "%config.models%",
           "default": {
@@ -321,25 +317,25 @@
             },
             "gemini": {
               "trivial": {
-                "model": "gemini-3.8-flash-low",
+                "model": "gemini-helium-low",
                 "effort": "low"
               },
               "standard": {
-                "model": "gemini-4-argon-low",
+                "model": "gemini-4-neon-low",
                 "effort": "low"
               },
               "hard": {
-                "model": "gemini-4-argon-medium",
+                "model": "gemini-4-neon-medium",
                 "effort": "medium"
               },
               "critical": {
-                "model": "gemini-4-argon-high",
+                "model": "gemini-4-neon-high",
                 "effort": "high"
               }
             }
           }
         },
-        "harness.strengths": {
+        "dinoroom.strengths": {
           "type": "object",
           "description": "%config.strengths%",
           "default": {}
@@ -351,8 +347,8 @@
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit -p .",
-    "test": "node esbuild.mjs --tests && node --test dist-test/",
-    "package": "npm run build -- --production && vsce package --no-dependencies -o harness.vsix"
+    "test": "node esbuild.mjs --tests --run",
+    "package": "npm run build -- --production && vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links -o dinoroom.vsix"
   },
   "devDependencies": {
     "@types/markdown-it": "^14.1.2",

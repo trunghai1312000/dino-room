@@ -48,7 +48,7 @@ export class CodexAdapter implements AgentAdapter {
 
     let schemaFile: string | undefined;
     if (req.jsonSchema && !req.sessionId) {
-      schemaFile = join(tmpdir(), `harness-schema-${process.pid}-${Date.now()}.json`);
+      schemaFile = join(tmpdir(), `dinoroom-schema-${process.pid}-${Date.now()}.json`);
       await writeFile(schemaFile, JSON.stringify(req.jsonSchema));
       args.push('--output-schema', schemaFile);
     }
@@ -250,7 +250,7 @@ export function parseCodexRateLimits(rl: any): AgentLimits | undefined {
 /** The account's live quota from `codex app-server` (JSON-RPC over stdio, no model call). */
 async function readAppServerLimits(path: string): Promise<AgentLimits | undefined> {
   const requests = [
-    { id: 1, method: 'initialize', params: { clientInfo: { name: 'harness', version: '0.1.0' } } },
+    { id: 1, method: 'initialize', params: { clientInfo: { name: 'dinoroom', version: '0.1.0' } } },
     { method: 'initialized' },
     { id: 2, method: 'account/rateLimits/read' },
   ];

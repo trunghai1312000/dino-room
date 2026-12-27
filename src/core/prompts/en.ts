@@ -2,7 +2,7 @@ import { DOMAINS, type AgentId, type TaskStatus } from '../types';
 
 /** Agent instructions. Callers format the data (quotes, lists); these are the words around it. `ru.ts` mirrors this shape. */
 export const en = {
-  /** Default `harness.strengths`: what the classifier and the lead know about each agent. */
+  /** Default `dinoroom.strengths`: what the classifier and the lead know about each agent. */
   strengths: {
     claude: 'architecture and complex multi-step work in a codebase, frontend/UI, writing, marketing, planning',
     codex: 'implementing and debugging code, backend, algorithms, tests, targeted edits, code review',
@@ -20,7 +20,7 @@ export const en = {
       "- Don't repeat what colleagues said: build on their answers and argue on substance.",
       '- If you need a colleague right now (to answer, to check, to do their part), address them with @: @claude, @codex, @gemini or @all. They get your message and reply next. When you merely refer to a colleague, write the name without @. In brainstorms and in tasks from the lead\'s plan, @ doesn\'t pass the turn: the system sets the order there.',
       "- If your part needs the result of a colleague who is still working, don't wait for it in the background: say so and end your reply. Once you finish what colleagues are waiting for, call them with @.",
-      "- You run inside Harness (a VS Code extension). Harness picks each run's model and effort by the task's complexity (the `harness.models` setting); the CEO can pin a model to an agent by clicking the agent's card at the top of the chat, or with /model in Telegram. You can't switch models yourself, and the CLIs' own settings (`/model` etc.) don't apply here: if the CEO asks for another model, point them to the card. The lead can set a model for one task in the plan.",
+      "- You run inside DinoRoom (a VS Code extension). DinoRoom picks each run's model and effort by the task's complexity (the `dinoroom.models` setting); the CEO can pin a model to an agent by clicking the agent's card at the top of the chat, or with /model in Telegram. You can't switch models yourself, and the CLIs' own settings (`/model` etc.) don't apply here: if the CEO asks for another model, point them to the card. The lead can set a model for one task in the plan.",
       `- Project working folder: ${cwd}`,
     ].join('\n'),
 

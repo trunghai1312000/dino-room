@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { formatReset, t } from '../i18n';
+import { captureTurnBaseline, collectTurnDiffs, type TurnBaseline } from './diff';
 import { parsePlan, parseStatus, stripPlanBlock } from './plan';
 import { prompts } from './prompts';
 import type { Logger } from './proc';
 import { truncate } from './proc';
-import { exhaustedUntil, quotaError } from './quota';
+import { exhaustedUntil, quotaError, quotaExhaustedReset } from './quota';
 import { type Router, bumpTier, effectiveUsage, heuristicAssessment, quotaPenalty, shiftTier, type RouteContext } from './router';
 import {
   AGENT_IDS,
@@ -35,6 +36,8 @@ export interface OrchestratorDeps {
   cwd: () => string;
   /** Installed and enabled agents. */
   available: () => AgentId[];
+  /** Whether an agent's CLI is installed (defaults to `available().includes(agent)`). */
+  installed?: (agent: AgentId) => boolean;
   limits: () => Partial<Record<AgentId, AgentLimits>>;
   onLimits: (agent: AgentId, limits: AgentLimits) => void;
   /** A run hit the agent's quota (or, with `null`, a run succeeded after that). */
@@ -98,6 +101,8 @@ const MENTION_ALIASES: Record<string, AgentId | 'all'> = {
   agy: 'gemini',
   antigravity: 'gemini',
   all: 'all',
+  alll: 'all',
+  tatca: 'all',
   все: 'all',
   team: 'all',
   команда: 'all',
@@ -328,6 +333,7 @@ export class Orchestrator {
     const planTask = target.taskId ? question?.plan?.find((t) => t.id === target.taskId) : undefined;
     if (planTask) {
       planTask.status = 'running';
+      planTask.startedAt = Date.now();
       if (from) Object.assign(planTask, { agent, model: undefined });
       else if (planTask.model && !prefs.models?.[agent]) route.model = planTask.model;
     }
@@ -455,7 +461,7 @@ export class Orchestrator {
   ): Promise<void> {
     const userIdx = this.conversation.messages.indexOf(user);
     const ctx = { ...this.routeContext(prefs, userIdx), available: team };
-    const lead = this.leadFor(ctx);
+    const lead = this.resolveLead(ctx, prefs, user.id);
     if (!lead) return;
 
     const assessed = routed?.route.tier ?? heuristicAssessment(text).tier;
@@ -489,7 +495,7 @@ export class Orchestrator {
     if (!report || !goal) return;
     const team = this.healthy(this.deps.available(), report.id);
     const ctx = { ...this.routeContext(prefs, this.conversation.messages.length), available: team };
-    const lead = this.leadFor(ctx, report.agent);
+    const lead = this.resolveLead(ctx, prefs, report.id, report.agent);
     if (!lead) return;
     const iteration = (report.iteration ?? 1) + 1;
     try {
@@ -518,6 +524,33 @@ export class Orchestrator {
     } finally {
       this.settle();
     }
+  }
+
+  /** Resolves the CEO's chosen team lead, falling back to automatic selection with a chat notice when unavailable. */
+  private resolveLead(ctx: RouteContext, prefs: Prefs, anchor?: string, prefer?: AgentId, notifyFallback = true): AgentId | undefined {
+    const wanted = prefs.mode === 'team' && prefs.teamLead && prefs.teamLead !== 'auto' ? prefs.teamLead : undefined;
+    if (!wanted) return this.leadFor(ctx, prefer);
+
+    const allAvailable = this.deps.available();
+    const isInstalled = this.deps.installed ? this.deps.installed(wanted) : allAvailable.includes(wanted);
+    const quota = quotaExhaustedReset(this.deps.limits()[wanted]);
+    if (allAvailable.includes(wanted) && !quota.exhausted && ctx.available.includes(wanted)) return wanted;
+
+    const fallback = this.leadFor(ctx, prefer);
+    if (notifyFallback && fallback && fallback !== wanted) {
+      const notices = t().notices;
+      const from = AGENT_LABELS[wanted];
+      const to = AGENT_LABELS[fallback];
+      const reason = !isInstalled
+        ? notices.leadFallbackNotInstalled(from, to)
+        : !allAvailable.includes(wanted)
+          ? notices.leadFallbackDisabled(from, to)
+          : quota.exhausted
+            ? notices.leadFallbackQuota(from, quota.resetsAt ? formatReset(quota.resetsAt) : undefined, to)
+            : notices.leadFallbackUnavailable(from, to);
+      this.notice(reason, anchor);
+    }
+    return fallback;
   }
 
   /** The same lead across iterations unless its quota runs low; otherwise the best planner available. */
@@ -562,9 +595,11 @@ export class Orchestrator {
         const last = this.settledUntil();
         const prompt = reportTask(messageText(goal), tasks, iteration, mayPlan ? this.deps.router.roster(ctx) : undefined);
         const notices = t().notices;
+        const chosenLead = prefs.mode === 'team' && prefs.teamLead && prefs.teamLead !== 'auto' ? prefs.teamLead : undefined;
+        const checkLead = this.resolveLead(ctx, prefs, planMsg.id, lead, !chosenLead || lead === chosenLead) ?? lead;
         const report = await this.dispatch({
           route: this.deps.router.finish(
-            this.leadFor(ctx, lead) ?? lead,
+            checkLead,
             { ...heuristicAssessment(''), tier: discussionTier(messageText(goal), prefs.profile), domain: 'planning', reason: t().reasons.leadCheck(iteration) },
             ctx,
             'system',
@@ -669,6 +704,7 @@ export class Orchestrator {
         if (t.status !== 'pending' || busy.has(t.agent) || !t.dependsOn.every((d) => byId.get(d)!.status === 'done')) continue;
         busy.add(t.agent);
         t.status = 'running';
+        t.startedAt = Date.now();
         active.set(t.id, run(t).finally(() => active.delete(t.id)));
       }
       this.deps.onChange();
@@ -782,6 +818,10 @@ export class Orchestrator {
     this.deps.onChange();
 
     const ac = this.track(msg.id);
+    const baseline: TurnBaseline | undefined =
+      route.autonomy !== 'readonly' && !o.ephemeral
+        ? await captureTurnBaseline(this.deps.cwd()).catch(() => undefined)
+        : undefined;
     try {
       let session = o.ephemeral ? undefined : conv.sessions[route.agent];
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -837,7 +877,19 @@ export class Orchestrator {
       this.deps.log.error(`${route.agent} run failed: ${errorText(e)}`);
     } finally {
       this.controllers.delete(ac);
-      for (const p of msg.parts) if (p.type === 'tool' && p.status === 'running') p.status = msg.status === 'done' ? 'ok' : 'error';
+      for (const p of msg.parts) {
+        if (p.type === 'tool' && p.status === 'running') {
+          p.status = msg.status === 'done' ? 'ok' : 'error';
+          p.endedAt ??= Date.now();
+        }
+      }
+      if (baseline) {
+        const extraPaths = msg.parts
+          .filter((p): p is ToolPart => p.type === 'tool' && !!p.detail && /edit|write|patch|create|delete|notebook/i.test(p.name))
+          .map((p) => p.detail!);
+        const diffs = await collectTurnDiffs(baseline, extraPaths).catch(() => []);
+        if (diffs.length) msg.diffs = diffs;
+      }
       msg.endedAt = Date.now();
       conv.updatedAt = Date.now();
       this.deps.onChange();
@@ -912,12 +964,15 @@ export class Orchestrator {
       }
       case 'tool':
         if (!msg.parts.some((p) => p.type === 'tool' && p.id === ev.id)) {
-          msg.parts.push({ type: 'tool', id: ev.id, name: ev.name, detail: ev.detail, status: 'running' });
+          msg.parts.push({ type: 'tool', id: ev.id, name: ev.name, detail: ev.detail, status: 'running', startedAt: Date.now() });
         }
         break;
       case 'tool_done': {
         const part = msg.parts.find((p): p is ToolPart => p.type === 'tool' && p.id === ev.id);
-        if (part) part.status = ev.ok ? 'ok' : 'error';
+        if (part) {
+          part.status = ev.ok ? 'ok' : 'error';
+          part.endedAt = Date.now();
+        }
         break;
       }
       case 'usage':

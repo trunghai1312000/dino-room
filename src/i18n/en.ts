@@ -46,9 +46,10 @@ export const en = {
     clickForMenu: 'Click: model, limits',
     outOfQuota: 'out of quota',
     pinned: (model: string) => `Pinned model: ${model}`,
+    quotaMenuTitle: 'Subscription limits',
     modelMenu: 'Model',
     modelAuto: 'Auto',
-    modelAutoHint: 'Picked by task complexity (harness.models)',
+    modelAutoHint: 'Picked by task complexity (dinoroom.models)',
     backToWork: 'Quota is back',
     backToWorkHint: (reset: string) => `Put the agent back to work now (marked out of quota, ${reset})`,
     refreshLimits: 'Refresh limits',
@@ -83,6 +84,11 @@ export const en = {
     title: (workspace?: string) => (workspace ? `The folder “${workspace}” is open in Restricted Mode` : 'The folder is open in Restricted Mode'),
     body: 'Agents run commands and edit files, so VS Code only lets them work in trusted folders.',
     button: 'Trust folder',
+  },
+  noWorkspace: {
+    title: 'No workspace folder open',
+    body: 'Open a project folder before running agents so they cannot operate in your home directory.',
+    button: 'Open folder',
   },
 
   scrollDown: 'Go to the latest message',
@@ -121,6 +127,9 @@ export const en = {
     autopilotOn:
       'Autopilot on: the team works in “plan → tasks → check” iterations until the lead considers the goal reached or needs your decision',
     autopilotOff: 'Autopilot off: after the check the lead waits for your decision',
+    teamLead: 'Team lead',
+    teamLeadAuto: { label: 'Auto', title: 'Automatically pick the best available planner as team lead' },
+    teamLeadFallbackHint: (status: string) => `${status} — will auto-pick instead`,
     profile: 'Limit usage',
     access: 'What agents may do in the project',
   },
@@ -163,6 +172,7 @@ export const en = {
     } as Record<Domain, string>,
     autonomy: { readonly: 'read only', auto: 'edits', full: 'full access' } as Record<Autonomy, string>,
     router: 'Router',
+    leadBadge: 'Team lead',
     routing: 'Picking the assignee, model and effort…',
     assigning: 'Assigning tasks',
     summing: 'Wrapping up',
@@ -184,6 +194,19 @@ export const en = {
     tierTask: (tier: string) => `${tier} task`,
     tools: (n: number) => `${n} ${n === 1 ? 'action' : 'actions'}`,
     toolsFailed: (n: number) => `${n} failed`,
+    toolStatus: { pending: 'Waiting', running: 'Running', done: 'Done', error: 'Failed' },
+    runBoard: {
+      running: 'Running',
+      wait: 'Needs you',
+      done: 'Done',
+      failed: 'Failed',
+      scheduled: 'Waiting',
+      paused: 'Stopped',
+      all: 'All',
+      needs: 'Needs you',
+      none: 'Nothing waits for you.',
+      runs: 'Tasks',
+    },
     teamTasks: 'Team tasks',
     after: (tasks: string) => `after ${tasks}`,
     goToTask: 'Go to the run',
@@ -199,6 +222,22 @@ export const en = {
     },
     tokens: 'Tokens: input (with cache) / output',
     copyAnswer: 'Copy the answer',
+    diff: {
+      filesChanged: (n: number) => `${n} ${n === 1 ? 'file' : 'files'} changed`,
+      copy: 'Copy',
+      copied: 'Copied',
+      showUnchanged: (n: number) => `Show ${n} unchanged lines`,
+      changesIn: (file?: string) => (file ? `Changes in ${file}` : 'Changes'),
+      openFile: 'Open file',
+    },
+  },
+
+  statusStrip: {
+    needsYou: 'needs you',
+    needsYouCount: (n: number) => `needs you (${n})`,
+    jumpRunning: (name: string) => `Jump to running turn: ${name}`,
+    jumpAttention: 'Jump to question or error needing attention',
+    routing: 'Router',
   },
 
   host: {
@@ -209,8 +248,8 @@ export const en = {
   },
 
   notices: {
-    noAgents: 'No agents available. Check that the CLIs are installed and enabled in the Harness settings.',
-    routerNoAgents: 'No agents available: check the CLI installation and the Harness settings.',
+    noAgents: 'No agents available. Check that the CLIs are installed and enabled in the DinoRoom settings.',
+    routerNoAgents: 'No agents available: check the CLI installation and the DinoRoom settings.',
     unavailable: (agents: string) => `Unavailable: ${agents}, skipping.`,
     reviewNeedsSecond: 'A review needs a second available agent.',
     planUnparsed: (isPlan: boolean) =>
@@ -232,6 +271,11 @@ export const en = {
     noTakeover: (from: string, reset: string) => `${from} ran out of its subscription quota (${reset}), and nobody else on the team has quota left.`,
     reassigned: (task: string, from: string, reset: string, to: string) => `«${task}»: ${from} is out of quota (${reset}), the task goes to ${to}.`,
     sittingOut: (agents: string) => `Out of quota, sitting this one out: ${agents}.`,
+    leadFallbackNotInstalled: (from: string, to: string) => `Selected team lead (${from}) is not installed — auto-picked ${to}.`,
+    leadFallbackDisabled: (from: string, to: string) => `Selected team lead (${from}) is disabled — auto-picked ${to}.`,
+    leadFallbackQuota: (from: string, reset: string | undefined, to: string) =>
+      `Selected team lead (${from}) is out of quota${reset ? ` (${reset})` : ''} — auto-picked ${to}.`,
+    leadFallbackUnavailable: (from: string, to: string) => `Selected team lead (${from}) is not part of this run — auto-picked ${to}.`,
   },
 
   /** Why a run went to this agent and level: shown under the reply and in the model chip. */
@@ -271,7 +315,7 @@ export const en = {
       help: 'Help',
     } as Record<string, string>,
     help: [
-      'Write a task here, as in the Harness chat: <code>@claude</code>, <code>@codex</code>, <code>@gemini</code> address an agent directly, <code>@all</code> starts a brainstorm.',
+      'Write a task here, as in the DinoRoom chat: <code>@claude</code>, <code>@codex</code>, <code>@gemini</code> address an agent directly, <code>@all</code> starts a brainstorm.',
       'Reply to an agent’s message to continue with that agent.',
       'Buttons under the answers do what they do in VS Code: retry, review, fix, another iteration.',
       '',
@@ -281,9 +325,10 @@ export const en = {
       '/mode · /profile · /access · /autopilot — settings',
       '/model — pin a model to an agent',
     ].join('\n'),
-    paired: (workspace: string) => `✅ Telegram is linked to Harness · <b>${workspace}</b>.`,
-    stale: '⏭ This message arrived while Harness was offline, so it was not run. Send it again if it still matters.',
+    paired: (workspace: string) => `✅ Telegram is linked to DinoRoom · <b>${workspace}</b>.`,
+    stale: '⏭ This message arrived while DinoRoom was offline, so it was not run. Send it again if it still matters.',
     untrusted: 'The folder is open in Restricted Mode: agents don’t run until you trust it in VS Code.',
+    noWorkspace: 'No workspace folder is open in VS Code: open a project folder before running agents.',
     queued: (n: number) => `📥 Queued (${n}). The team will get to it when it’s free.`,
     stopped: '⏹ Stopped.',
     busy: 'The team is busy. Wait, or /stop.',
@@ -316,7 +361,7 @@ export const en = {
     unknownAgent: 'Agents: claude, codex, gemini.',
     unknownModel: (agent: string, models: string) => `${agent} has no such model. Available: ${models}`,
     quotaBack: (agent: string) => `${agent} is back to work`,
-    statusTitle: (workspace: string) => `🧭 <b>Harness</b> · ${workspace}`,
+    statusTitle: (workspace: string) => `🧭 <b>DinoRoom</b> · ${workspace}`,
     chatLine: (title: string, n: number) => `Chat: «${title}» · ${n} messages`,
     agentsTitle: 'Agents:',
     agentIdle: 'ready',
