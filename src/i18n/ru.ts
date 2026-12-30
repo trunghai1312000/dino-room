@@ -56,9 +56,23 @@ export const ru: Strings = {
 
   header: {
     history: 'История чатов',
+    prompt: 'Общий промпт и обращение',
     settings: 'Настройки роутинга и моделей',
     historyEmpty: 'Здесь появятся прошлые обсуждения',
     delete: 'Удалить',
+  },
+
+  promptEditor: {
+    title: 'Общий промпт команды',
+    userTitleLabel: 'Как к вам обращаться',
+    userTitlePlaceholder: 'CEO',
+    systemPromptLabel: 'Общие системные инструкции',
+    placeholdersHint: 'Переменные:',
+    newSessionNote: 'Изменения применяются к новым чатам или агентам без активной сессии.',
+    save: 'Сохранить',
+    reset: 'Сбросить',
+    cancel: 'Отмена',
+    customizedBadge: 'свой',
   },
 
   empty: {
@@ -118,6 +132,12 @@ export const ru: Strings = {
     stopAll: 'Остановить всех (Esc)',
     queue: 'Поставить в очередь (Enter)',
     send: 'Отправить (Enter)',
+    attachImage: 'Прикрепить изображение (PNG, JPEG, WebP, GIF)',
+    removeImage: 'Удалить изображение',
+    imageTooLarge: 'Файл больше 8 МБ.',
+    imageUnsupported: 'Поддерживаются только PNG, JPEG, WebP и GIF.',
+    imageLimit: 'Не более 4 изображений на сообщение.',
+    imagesQueued: (n: number) => `${n} изобр.`,
     mode: 'Режим',
     autopilot: 'Автопилот',
     autopilotOn:
@@ -127,6 +147,14 @@ export const ru: Strings = {
     teamLeadAuto: { label: 'Авто', title: 'Автоматически выбрать лучшего планировщика лидом' },
     teamLeadFallbackHint: (status) => `${status} — выберется автоматически`,
     profile: 'Расход лимитов',
+    effort: 'Усилие',
+    efforts: {
+      auto: { label: 'Авто', title: 'Подбирать усилие по сложности задачи и расходу лимитов' },
+      low: { label: 'Низкое', title: 'low — быстро и экономично; Gemini выбирает вариант -low' },
+      medium: { label: 'Среднее', title: 'medium — баланс скорости и глубины; Gemini выбирает вариант -medium' },
+      high: { label: 'Высокое', title: 'high — глубже рассуждает; Gemini выбирает вариант -high' },
+      xhigh: { label: 'Макс.', title: 'xhigh — максимальное усилие для сложных задач (игнорируется, если модель не поддерживает, напр. Orchestrator)' },
+    },
     access: 'Что агентам можно делать в проекте',
   },
 

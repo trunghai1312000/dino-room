@@ -10,6 +10,8 @@ export const AGENT_LABELS: Record<AgentId, string> = {
 };
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export const EFFORT_PREF_OPTIONS = ['auto', 'low', 'medium', 'high', 'xhigh'] as const;
+export type EffortPref = (typeof EFFORT_PREF_OPTIONS)[number];
 export const TIERS = ['trivial', 'standard', 'hard', 'critical'] as const;
 export type Tier = (typeof TIERS)[number];
 
@@ -62,12 +64,33 @@ export interface Usage {
   cached?: number;
 }
 
+export type ImageMime = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+
+export interface ImageUpload {
+  name: string;
+  mime: ImageMime;
+  /** Base64-encoded image bytes (without data URL prefix). */
+  data: string;
+}
+
+export interface ImageAttachment {
+  id: string;
+  name: string;
+  mime: ImageMime;
+  /** Absolute on-disk path under extension storage attachments/. */
+  path: string;
+  /** Per-webview URI injected at emit time (never persisted to disk JSON). */
+  previewUri?: string;
+}
+
 /** A single call into an agent CLI. */
 export interface RunRequest {
   prompt: string;
   cwd: string;
   model?: string;
   effort?: Effort;
+  /** True when the user explicitly pinned effort instead of letting tier routing decide. */
+  effortPinned?: boolean;
   autonomy: Autonomy;
   /** Resume this agent-native session/thread. */
   sessionId?: string;
@@ -77,6 +100,8 @@ export interface RunRequest {
   jsonSchema?: object;
   /** One-shot call: no tools, no saved session (router, synthesis). */
   ephemeral?: boolean;
+  /** Image attachments associated with this run. */
+  images?: ImageAttachment[];
 }
 
 /** Normalised stream events emitted by every adapter. */
@@ -139,6 +164,8 @@ export interface RouteInfo {
   agent: AgentId;
   model?: string;
   effort: Effort;
+  /** True when the user explicitly pinned effort instead of letting tier routing decide. */
+  effortPinned?: boolean;
   tier: Tier;
   domain?: Domain;
   autonomy: Autonomy;
@@ -223,6 +250,8 @@ export interface ChatMessage {
   outOfQuota?: boolean;
   /** Files modified during this turn, relative to the pre-turn baseline. */
   diffs?: FileDiff[];
+  /** Image attachments sent with a user message. */
+  images?: ImageAttachment[];
   createdAt: number;
   endedAt?: number;
 }
@@ -250,6 +279,8 @@ export interface Prefs {
   autopilot: boolean;
   /** Who leads Team mode ('auto' picks automatically). */
   teamLead?: TeamLead;
+  /** Optional explicit reasoning effort override ('auto' lets routing pick by tier and profile). */
+  effort?: EffortPref;
   /** Models the CEO pinned: every run of that agent uses it instead of the tier's model. */
   models?: Partial<Record<AgentId, string>>;
 }
@@ -274,6 +305,15 @@ export interface TelegramView {
   window?: string;
 }
 
+export interface PromptSettings {
+  /** Custom shared team prompt template (`""` means use built-in default). */
+  systemPrompt: string;
+  /** How agents address the user (default: "CEO"). */
+  userTitle: string;
+  /** Built-in default template with placeholders for the current locale. */
+  defaultSystemPrompt: string;
+}
+
 export interface ViewState {
   conversation: Conversation;
   history: { id: string; title: string; updatedAt: number }[];
@@ -288,6 +328,7 @@ export interface ViewState {
   /** UI language, resolved by the host. */
   locale: Locale;
   telegram: TelegramView;
+  promptSettings?: PromptSettings;
 }
 
 export function messageText(m: ChatMessage): string {

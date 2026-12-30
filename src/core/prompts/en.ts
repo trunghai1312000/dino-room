@@ -218,6 +218,10 @@ export const en = {
   glitchGemini:
     "Your previous run stopped before you answered (a broken tool call, a cut stream or an empty reply). Carry on with the task from where you left off; don't redo finished steps.",
 
+  attachedImagesOnly: 'Please inspect and analyze the attached image(s).',
+  attachedImagesHint: (paths: string[]) =>
+    `\n\nAttached image(s) — open and inspect them directly:\n${paths.map((p) => `- ${p}`).join('\n')}`,
+
   contextCut: '…[start of the context cut off]',
 };
 

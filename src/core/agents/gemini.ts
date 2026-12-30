@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { t } from '../../i18n';
 import { prompts } from '../prompts';
-import type { AgentAdapter, AgentEvent, AgentLimits, AgentStatus, LimitWindow, RunOutcome, RunRequest, Usage } from '../types';
+import type { AgentAdapter, AgentEvent, AgentLimits, AgentStatus, ImageAttachment, LimitWindow, RunOutcome, RunRequest, Usage } from '../types';
 import { type JsonlRun, type Logger, nullLogger, resolveBinary, runJsonl, runText, truncate, tryParseJson } from '../proc';
 import { shortPath } from './claude';
 
@@ -57,7 +57,7 @@ export class GeminiAdapter implements AgentAdapter {
     // `echo > file` in the workspace). Plan mode also nudges the agent towards plan artifacts, hence the hint.
     const hint = autonomy === 'readonly' ? prompts().readonlyGemini : '';
     const flags = ['--output-format', 'stream-json'];
-    const model = resolveAgyModel(req.model, req.effort, this.knownModels);
+    const model = resolveAgyModel(req.model, req.effort, this.knownModels, req.effortPinned);
     if (model && model !== req.model) {
       this.log.info(`agy: model "${req.model}" is not in \`agy models\`, using "${model}"`);
       onEvent({ kind: 'model', model });
@@ -73,9 +73,13 @@ export class GeminiAdapter implements AgentAdapter {
     else if (autonomy === 'auto') flags.push('--dangerously-skip-permissions', '--sandbox', '--disable-slash-commands');
     else flags.push('--dangerously-skip-permissions', '--disable-slash-commands');
     // Plan mode denies reading files outside the workspace ("~/Downloads/prototype.html" from the CEO).
-    // The other modes approve everything anyway, and there --add-dir would widen the sandbox for writes.
-    const dirs = outermost([...((req.sessionId && this.extraDirs.get(req.sessionId)) || []), ...outsideDirs(req.prompt, req.cwd)]);
+    // Attached images always need `--add-dir` so `agy` can read them directly from extension storage.
+    const imageDirs = req.ephemeral ? [] : collectAgyImageDirs(req.images);
+    const dirs = outermost([...((req.sessionId && this.extraDirs.get(req.sessionId)) || []), ...outsideDirs(req.prompt, req.cwd), ...imageDirs]);
     if (autonomy === 'readonly') for (const d of dirs) flags.push('--add-dir', d);
+    else for (const d of imageDirs) flags.push('--add-dir', d);
+
+    const imageNote = !req.ephemeral && req.images?.length ? prompts().attachedImagesHint(req.images.map((i) => i.path)) : '';
 
     const s = new GeminiStream(req.cwd, onEvent, !!req.sessionId);
     const once = (prompt: string, conversation?: string) => {
@@ -84,7 +88,7 @@ export class GeminiAdapter implements AgentAdapter {
       const { args, stdin } = buildAgyInvocation(prompt, flags, conversation);
       return runJsonl(path, args, { cwd: req.cwd, stdin, signal, log: this.log }, (line) => s.handle(tryParseJson(line)));
     };
-    let res = await once(brief + req.prompt + hint, req.sessionId);
+    let res = await once(brief + req.prompt + imageNote + hint, req.sessionId);
     // Text, tools and tokens of every attempt add up to one reply.
     for (let retry = 1; retry <= GLITCH_RETRIES && !res.aborted && s.conversationId && glitched(s, res); retry++) {
       this.log.info(`agy: the run ended without an answer (${truncate(failure(s, res), 120)}), resuming ${s.conversationId} (${retry}/${GLITCH_RETRIES})`);
@@ -157,6 +161,12 @@ function tooBroad(dir: string): boolean {
   return ['/dev', '/proc', '/sys', '/run'].some((d) => isInside(dir, d));
 }
 
+/** Unique parent directories of attached images so `agy` can read them with `--add-dir`. */
+export function collectAgyImageDirs(images?: readonly ImageAttachment[]): string[] {
+  if (!images?.length) return [];
+  return [...new Set(images.map((i) => dirname(i.path)))];
+}
+
 /** Each folder once, without those inside another listed one; the latest mentions win the cap. */
 function outermost(dirs: string[]): string[] {
   const unique = [...new Set(dirs)];
@@ -200,7 +210,29 @@ export function resolveAgyModel(
   requested: string | undefined,
   effort: string | undefined,
   knownModels: readonly string[],
+  effortPinned = false,
 ): string | undefined {
+  if (
+    effortPinned &&
+    requested &&
+    effort &&
+    /^(low|medium|high|xhigh)$/.test(effort) &&
+    !NO_EFFORT_SLUG.test(requested) &&
+    EFFORT_IN_SLUG.test(requested)
+  ) {
+    const fam = requested.replace(EFFORT_IN_SLUG, '');
+    const orderMap: Record<string, string[]> = {
+      xhigh: ['xhigh', 'high', 'medium', 'low'],
+      high: ['high', 'xhigh', 'medium', 'low'],
+      medium: ['medium', 'high', 'low', 'xhigh'],
+      low: ['low', 'medium', 'high', 'xhigh'],
+    };
+    if (!knownModels.length) return `${fam}-${effort}`;
+    for (const lvl of orderMap[effort]) {
+      const candidate = `${fam}-${lvl}`;
+      if (knownModels.includes(candidate)) return candidate;
+    }
+  }
   if (!requested || !knownModels.length || knownModels.includes(requested)) return requested;
   const desired = EFFORT_IN_SLUG.exec(requested)?.[1] ?? (effort && /^(low|medium|high|xhigh)$/.test(effort) ? effort : 'medium');
   const fast = /flash|helium|lite/i.test(requested);

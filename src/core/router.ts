@@ -10,6 +10,7 @@ import {
   type AgentLimits,
   type Autonomy,
   type Domain,
+  type EffortPref,
   type LimitWindow,
   type ModelChoice,
   type Profile,
@@ -36,6 +37,8 @@ export interface RouteContext {
   cwd: string;
   /** Models the CEO pinned per agent. */
   models?: Partial<Record<AgentId, string>>;
+  /** Optional explicit reasoning effort override ('auto' lets routing pick by tier and profile). */
+  effort?: EffortPref;
 }
 
 export interface Assessment {
@@ -93,8 +96,23 @@ export class Router {
   finish(agent: AgentId, a: Assessment, ctx: RouteContext, via: RouteInfo['via'], exactTier = false): RouteInfo {
     const tier = exactTier ? a.tier : shiftTier(a.tier, ctx.profile);
     const choice = this.modelFor(agent, tier);
-    const model = ctx.models?.[agent] || choice.model;
-    return { agent, model, effort: choice.effort, tier, domain: a.domain, autonomy: ctx.autonomy, reason: a.reason, via };
+    const pinnedEffort = ctx.effort && ctx.effort !== 'auto' ? ctx.effort : undefined;
+    const effort = pinnedEffort ?? choice.effort;
+    let model = ctx.models?.[agent] || choice.model;
+    if (agent === 'gemini' && pinnedEffort && model && /-(low|medium|high|xhigh)$/.test(model)) {
+      model = model.replace(/-(low|medium|high|xhigh)$/, `-${pinnedEffort}`);
+    }
+    return {
+      agent,
+      model,
+      effort,
+      ...(pinnedEffort ? { effortPinned: true } : {}),
+      tier,
+      domain: a.domain,
+      autonomy: ctx.autonomy,
+      reason: a.reason,
+      via,
+    };
   }
 
   modelFor(agent: AgentId, tier: Tier): ModelChoice {

@@ -3043,3 +3043,262 @@ button.sen-th-head:hover {
     background: transparent;
   }
 }
+
+/* ---------- Prompt editor popover (100% --vscode-* tokens) ---------- */
+
+.icon-button.prompt-trigger.active {
+  color: var(--accent);
+}
+
+.prompt-menu {
+  position: absolute;
+  z-index: 25;
+  left: 0;
+  right: 0;
+  top: 30px;
+  max-height: 75vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+  color: var(--vscode-menu-foreground, var(--fg));
+  border: 1px solid var(--vscode-menu-border, var(--border));
+  box-shadow: 0 6px 24px var(--shadow);
+}
+
+.prompt-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.prompt-title {
+  font-weight: 600;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.prompt-badge {
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--vscode-badge-foreground, var(--fg));
+  background: var(--vscode-badge-background, var(--surface-2));
+}
+
+.prompt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.prompt-input,
+.prompt-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-input-border, var(--border));
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground, var(--fg));
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.prompt-textarea {
+  resize: vertical;
+  min-height: 108px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.prompt-input:focus-visible,
+.prompt-textarea:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+}
+
+.prompt-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.prompt-hints code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--vscode-textCodeBlock-background, var(--surface-2));
+  color: var(--fg);
+}
+
+.prompt-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--fg) 84%, var(--muted));
+}
+
+.prompt-note .codicon {
+  margin-top: 1px;
+  color: var(--accent);
+}
+
+.prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.primary-button.prompt-save {
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+/* ---------- Image attachments (100% --vscode-* tokens) ---------- */
+
+.composer-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.composer-image {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.composer-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.composer-image-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--vscode-editorWidget-background, var(--bg));
+  border: 1px solid var(--border);
+  color: var(--fg);
+}
+
+.composer-image-remove .codicon {
+  font-size: 11px;
+}
+
+.composer-image-remove:hover {
+  background: var(--bad);
+  color: var(--vscode-button-foreground);
+  border-color: var(--bad);
+}
+
+.composer-image-error {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--fg);
+  background: var(--vscode-inputValidation-warningBackground, color-mix(in srgb, var(--warn) 16%, var(--bg)));
+  border: 1px solid var(--vscode-inputValidation-warningBorder, var(--warn));
+}
+
+.composer-image-error .codicon {
+  color: var(--warn);
+}
+
+.input-wrap.drag-over {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--vscode-input-background));
+}
+
+.icon-button.attach-button {
+  width: 26px;
+  height: 26px;
+}
+
+.msg-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.msg-images:last-child {
+  margin-bottom: 0;
+}
+
+.msg-image-thumb {
+  display: block;
+  width: 96px;
+  height: 72px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.msg-image-thumb:hover {
+  border-color: var(--accent);
+}
+
+.msg-image-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.msg-image-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 11.5px;
+  color: var(--fg);
+}
+
+.msg-image-fallback span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

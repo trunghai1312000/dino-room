@@ -1,6 +1,6 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { quotaExhaustedReset } from '../../core/quota';
-import { AGENT_LABELS, TEAM_LEAD_OPTIONS, type AgentId, type AgentView, type Autonomy, type Mode, type Prefs, type Profile, type TeamLead } from '../../core/types';
+import { AGENT_LABELS, EFFORT_PREF_OPTIONS, TEAM_LEAD_OPTIONS, type AgentId, type AgentView, type Autonomy, type ImageMime, type ImageUpload, type Mode, type Prefs, type Profile, type TeamLead } from '../../core/types';
 import { t } from '../../i18n';
 import { clampPopupLeft, cx } from '../util';
 import { loadUiState, post, saveUiState } from '../vscode';
@@ -36,11 +36,24 @@ const MODES: { id: Mode; icon: string }[] = [
 const PROFILES: Profile[] = ['eco', 'balanced', 'max'];
 const AUTONOMY: Autonomy[] = ['readonly', 'auto', 'full'];
 
+interface PendingImage extends ImageUpload {
+  localId: string;
+  previewUrl: string;
+}
+
+const MAX_IMAGES = 4;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const ALLOWED_MIMES = new Set<ImageMime>(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ prefs, onPrefs, agents, running, queue }, ref) {
   const [text, setText] = useState(() => (loadUiState<{ draft: string }>().draft as string) ?? '');
   const [mention, setMention] = useState<{ query: string; start: number } | null>(null);
   const [active, setActive] = useState(0);
+  const [images, setImages] = useState<PendingImage[]>([]);
+  const [imageError, setImageError] = useState<string | undefined>();
+  const [dragOver, setDragOver] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   useImperativeHandle(ref, () => ({
     fill(value, mode) {
@@ -125,10 +138,87 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ pr
     requestAnimationFrame(() => area.current?.setSelectionRange(pos, pos));
   };
 
+  const addFiles = (files: FileList | File[]) => {
+    setImageError(undefined);
+    const list = [...files];
+    if (!list.length) return;
+    const slots = Math.max(0, MAX_IMAGES - images.length);
+    if (slots === 0) {
+      setImageError(c.imageLimit);
+      return;
+    }
+    if (list.length > slots) setImageError(c.imageLimit);
+    for (const file of list.slice(0, slots)) {
+      const mime = file.type as ImageMime;
+      if (!ALLOWED_MIMES.has(mime)) {
+        setImageError(c.imageUnsupported);
+        continue;
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        setImageError(c.imageTooLarge);
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const comma = result.indexOf(',');
+        const data = comma >= 0 ? result.slice(comma + 1) : '';
+        if (!data) return;
+        const localId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        setImages((prev) =>
+          prev.length >= MAX_IMAGES
+            ? prev
+            : [...prev, { localId, name: file.name || `image.${mime.split('/')[1]}`, mime, data, previewUrl: result }],
+        );
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted: File[] = [];
+    for (const item of [...(e.clipboardData?.items ?? [])]) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) pasted.push(f);
+      }
+    }
+    if (pasted.length) {
+      e.preventDefault();
+      addFiles(pasted);
+    }
+  };
+
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if ([...(e.dataTransfer?.types ?? [])].includes('Files')) {
+      e.preventDefault();
+      setDragOver(true);
+    }
+  };
+
+  const onDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+  };
+
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    setDragOver(false);
+    const files = e.dataTransfer?.files;
+    if (files?.length) {
+      e.preventDefault();
+      addFiles(files);
+    }
+  };
+
   const send = () => {
-    if (!text.trim()) return;
-    post({ type: 'send', text: text.trim(), prefs });
+    const trimmed = text.trim();
+    if (!trimmed && !images.length) return;
+    const uploads: ImageUpload[] | undefined = images.length
+      ? images.map(({ name, mime, data }) => ({ name, mime, data }))
+      : undefined;
+    post({ type: 'send', text: trimmed, prefs, images: uploads });
     setText('');
+    setImages([]);
+    setImageError(undefined);
     setMention(null);
   };
 
@@ -175,7 +265,47 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ pr
         </div>
       )}
 
-      <div className={cx('input-wrap', prefs.mode !== 'auto' && prefs.mode)}>
+      {images.length > 0 && (
+        <div className="composer-images">
+          {images.map((img) => (
+            <div key={img.localId} className="composer-image" title={img.name}>
+              <img src={img.previewUrl} alt={img.name} />
+              <button
+                type="button"
+                className="composer-image-remove"
+                title={c.removeImage}
+                aria-label={`${c.removeImage}: ${img.name}`}
+                onClick={() => setImages((prev) => prev.filter((x) => x.localId !== img.localId))}
+              >
+                <i className="codicon codicon-close" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {imageError && (
+        <div className="composer-image-error" role="alert">
+          <i className="codicon codicon-warning" aria-hidden="true" /> {imageError}
+        </div>
+      )}
+
+      <div
+        className={cx('input-wrap', prefs.mode !== 'auto' && prefs.mode, dragOver && 'drag-over')}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files?.length) addFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
         {mention && options.length > 0 && (
           <div className="mention-menu">
             {options.map((o, i) => (
@@ -210,10 +340,21 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ pr
             setText(e.target.value);
             updateMention(e.target.value, e.target.selectionStart);
           }}
+          onPaste={onPaste}
           onKeyDown={onKeyDown}
           onBlur={() => setTimeout(() => setMention(null), 100)}
         />
         <div className="input-actions">
+          <button
+            type="button"
+            className="icon-button subtle attach-button"
+            title={c.attachImage}
+            aria-label={c.attachImage}
+            disabled={images.length >= MAX_IMAGES}
+            onClick={() => fileInput.current?.click()}
+          >
+            <i className="codicon codicon-file-media" />
+          </button>
           {running && (
             <button className="icon-button stop" title={c.stopAll} onClick={() => post({ type: 'stop' })}>
               <i className="codicon codicon-debug-stop" />
@@ -222,7 +363,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ pr
           <button
             className="send-button"
             title={running ? c.queue : c.send}
-            disabled={!text.trim()}
+            disabled={!text.trim() && !images.length}
             onClick={send}
           >
             <i className={cx('codicon', running ? 'codicon-history' : 'codicon-send')} />
@@ -277,6 +418,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer({ pr
             options={PROFILES.map((id) => ({ id, ...c.profiles[id] }))}
             onChange={(profile) => onPrefs({ ...prefs, profile })}
             label={c.profile}
+          />
+          <Picker
+            icon="pulse"
+            value={prefs.effort ?? 'auto'}
+            options={EFFORT_PREF_OPTIONS.map((id) => ({ id, ...c.efforts[id] }))}
+            onChange={(effort) => onPrefs({ ...prefs, effort })}
+            label={c.effort}
+            buttonPrefix={`${c.effort}: `}
           />
           <Picker
             icon={prefs.autonomy === 'readonly' ? 'lock' : prefs.autonomy === 'full' ? 'warning' : 'edit'}

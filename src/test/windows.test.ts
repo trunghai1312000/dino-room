@@ -3,17 +3,24 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import test from 'node:test';
-import { READONLY_COMMANDS, READONLY_TOOLS } from '../core/agents/claude';
-import { WIN32_MAX_ARGV_CHARS, buildAgyInvocation, parseAgyModels, resolveAgyModel, shouldPassAgyEffort } from '../core/agents/gemini';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { READONLY_COMMANDS, READONLY_TOOLS, buildClaudeInput } from '../core/agents/claude';
+import { buildCodexImageArgs } from '../core/agents/codex';
+import { WIN32_MAX_ARGV_CHARS, buildAgyInvocation, collectAgyImageDirs, parseAgyModels, resolveAgyModel, shouldPassAgyEffort } from '../core/agents/gemini';
 import { captureTurnBaseline, collectTurnDiffs } from '../core/diff';
 import { parseMentions } from '../core/orchestrator';
 import { prepareSpawn, resolveBinary, resolveCmdShim, runJsonl, windowsExts } from '../core/proc';
-import { prompts } from '../core/prompts';
-import { heuristicAssessment } from '../core/router';
-import type { ChatMessage, ViewState } from '../core/types';
+import { applyUserTitle, defaultSystemPromptTemplate, prompts, renderTeamBrief } from '../core/prompts';
+import { Router, heuristicAssessment, type RouterConfig } from '../core/router';
+import { EFFORT_PREF_OPTIONS, type AgentView, type ChatMessage, type ImageAttachment, type ViewState } from '../core/types';
 import { DEFAULT_PREFS } from '../host/controller';
+import { ConversationStore, MAX_IMAGES_PER_MESSAGE, MAX_IMAGE_BYTES } from '../host/store';
 import { TELEGRAM_FEATURE } from '../host/telegram/feature';
 import { locale, resolveLocale, setLocale, t } from '../i18n';
+import { Composer } from '../webview/components/Composer';
+import { MessageView } from '../webview/components/MessageView';
+import { PromptEditor } from '../webview/components/PromptEditor';
 import { deriveStatusStrip } from '../webview/components/StatusStrip';
 import { clampPopupLeft, compactQuota, limitLevel } from '../webview/util';
 import { activate } from '../extension';
@@ -786,4 +793,326 @@ test('Item 4: StatusStrip derives active runs and unresolved attention items', (
     msg({ id: 'a1', agent: 'gemini', parts: [{ type: 'text', text: 'Done.\n```ts\nconst ok = a ? b : c;\n```' }] }),
   ]);
   assert.deepEqual(codeQuestion.attention, []);
+});
+
+test('Effort selector: Router override, Gemini pinned slug fallback, and Composer SSR', () => {
+  assert.equal(DEFAULT_PREFS.effort, 'auto');
+  assert.deepEqual([...EFFORT_PREF_OPTIONS], ['auto', 'low', 'medium', 'high', 'xhigh']);
+
+  const root = resolve(__dirname, '..');
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const props = pkg.contributes.configuration.properties;
+  const config: RouterConfig = {
+    classifier: 'heuristic',
+    affinity: props['dinoroom.routing.affinity'].default,
+    models: props['dinoroom.models'].default,
+    strengths: props['dinoroom.strengths'].default,
+  };
+  const router = new Router(() => config, {} as never, () => tmpdir());
+  const baseCtx = {
+    available: ['claude', 'codex', 'gemini'] as ('claude' | 'codex' | 'gemini')[],
+    limits: {},
+    busy: new Set<'claude' | 'codex' | 'gemini'>(),
+    profile: 'balanced' as const,
+    autonomy: 'readonly' as const,
+    recent: '',
+    cwd: root,
+  };
+  const sample = { tier: 'standard' as const, domain: 'code' as const, needsChanges: false, reason: 'test', via: 'heuristic' as const };
+
+  // Default / auto preserves tier-table effort.
+  assert.equal(router.finish('claude', sample, baseCtx, 'heuristic').effort, 'medium');
+  assert.equal(router.finish('claude', sample, baseCtx, 'heuristic').effortPinned, undefined);
+  assert.equal(router.finish('codex', sample, { ...baseCtx, effort: 'auto' }, 'heuristic').effort, 'medium');
+  assert.equal(router.finish('gemini', sample, { ...baseCtx, effort: 'auto' }, 'heuristic').model, 'gemini-4-neon-low');
+
+  // Explicit effort overrides Claude & Codex and rewrites Gemini suffixed slug.
+  const claudeHigh = router.finish('claude', sample, { ...baseCtx, effort: 'high' }, 'heuristic');
+  assert.equal(claudeHigh.effort, 'high');
+  assert.equal(claudeHigh.effortPinned, true);
+
+  const codexXHigh = router.finish('codex', sample, { ...baseCtx, effort: 'xhigh' }, 'heuristic');
+  assert.equal(codexXHigh.effort, 'xhigh');
+  assert.equal(codexXHigh.effortPinned, true);
+
+  const geminiHigh = router.finish('gemini', sample, { ...baseCtx, effort: 'high' }, 'heuristic');
+  assert.equal(geminiHigh.model, 'gemini-4-neon-high');
+  assert.equal(geminiHigh.effort, 'high');
+  assert.equal(geminiHigh.effortPinned, true);
+
+  const geminiXHigh = router.finish('gemini', sample, { ...baseCtx, effort: 'xhigh' }, 'heuristic');
+  assert.equal(geminiXHigh.model, 'gemini-4-neon-xhigh');
+  assert.equal(geminiXHigh.effortPinned, true);
+
+  // Orchestrator slugs stay untouched when effort is pinned.
+  const orch = router.finish('gemini', sample, { ...baseCtx, effort: 'high', models: { gemini: 'gemini-pro-orchestrator-neon' } }, 'heuristic');
+  assert.equal(orch.model, 'gemini-pro-orchestrator-neon');
+  assert.equal(orch.effortPinned, true);
+
+  // resolveAgyModel with effortPinned: swaps exact match, steps down missing xhigh on carbon, preserves orchestrator.
+  const catalog = [
+    'gemini-4-neon-low',
+    'gemini-4-neon-medium',
+    'gemini-4-neon-high',
+    'gemini-4-neon-xhigh',
+    'gemini-4-carbon-low',
+    'gemini-4-carbon-medium',
+    'gemini-4-carbon-high',
+    'gemini-pro-orchestrator-neon',
+  ];
+  assert.equal(resolveAgyModel('gemini-4-neon-low', 'xhigh', catalog, true), 'gemini-4-neon-xhigh');
+  assert.equal(resolveAgyModel('gemini-4-carbon-low', 'xhigh', catalog, true), 'gemini-4-carbon-high');
+  assert.equal(resolveAgyModel('gemini-pro-orchestrator-neon', 'xhigh', catalog, true), 'gemini-pro-orchestrator-neon');
+  assert.equal(shouldPassAgyEffort('gemini-pro-orchestrator-neon', 'xhigh', catalog), false);
+  assert.equal(shouldPassAgyEffort('gemini-4-neon-xhigh', 'xhigh', catalog), false);
+  assert.equal(shouldPassAgyEffort('gemini-4-carbon-high', 'xhigh', catalog), false);
+  assert.equal(resolveAgyModel('gemini-4-neon-low', 'high', [], true), 'gemini-4-neon-high');
+
+  // Composer SSR renders the Effort picker cleanly with Vietnamese label.
+  const prevLocale = locale();
+  setLocale('vi');
+  try {
+    const agents: AgentView[] = [
+      { id: 'claude', label: 'Claude', installed: true, enabled: true, busy: false, models: [] },
+      { id: 'codex', label: 'Codex', installed: true, enabled: true, busy: false, models: [] },
+      { id: 'gemini', label: 'Gemini', installed: true, enabled: true, busy: false, models: [] },
+    ];
+    const html = renderToStaticMarkup(
+      React.createElement(Composer, {
+        prefs: { ...DEFAULT_PREFS, effort: 'high' },
+        onPrefs: () => {},
+        agents,
+        running: false,
+        queue: [],
+      }),
+    );
+    assert.ok(html.includes('Suy luận: Cao'), `expected Effort picker label in markup, got: ${html}`);
+    for (const opt of EFFORT_PREF_OPTIONS) {
+      assert.ok(t().composer.efforts[opt].label.length > 0);
+    }
+  } finally {
+    setLocale(prevLocale);
+  }
+});
+
+test('Shared prompt & userTitle: template rendering, Controller persistence, PromptEditor SSR, and CSS tokens', async () => {
+  const prevLocale = locale();
+  setLocale('vi');
+  try {
+    // 1. Helpers: default vs custom userTitle, placeholder substitution, empty fallback.
+    assert.equal(applyUserTitle('[CEO]: xin chào, CEO ơi', 'CEO'), '[CEO]: xin chào, CEO ơi');
+    assert.equal(applyUserTitle('[CEO]: xin chào, CEO ơi (CEO_FLAG)', 'Chủ dự án'), '[Chủ dự án]: xin chào, Chủ dự án ơi (CEO_FLAG)');
+
+    const defTpl = defaultSystemPromptTemplate('Sếp');
+    assert.ok(defTpl.includes('{{agent}}') && defTpl.includes('{{others}}') && defTpl.includes('{{cwd}}'));
+    assert.ok(defTpl.includes('Sếp'));
+
+    const custom = renderTeamBrief('Claude', 'Codex, Gemini', 'D:/proj', {
+      userTitle: 'Sếp',
+      systemPrompt: 'Vai: {{agent}}. Đội: {{others}}. Người giao: {{user}}. Thư mục: {{cwd}}.',
+    });
+    assert.equal(custom, 'Vai: Claude. Đội: Codex, Gemini. Người giao: Sếp. Thư mục: D:/proj.');
+
+    const fallback = renderTeamBrief('Codex', 'Claude, Gemini', '/p', { userTitle: 'Admin', systemPrompt: '   ' });
+    assert.ok(fallback.includes('Admin') && !fallback.includes('CEO'));
+
+    // 2. PromptEditor SSR renders title, inputs, placeholders, and action buttons.
+    const markup = renderToStaticMarkup(
+      React.createElement(PromptEditor, {
+        settings: { systemPrompt: '', userTitle: 'CEO', defaultSystemPrompt: defaultSystemPromptTemplate() },
+        onClose: () => {},
+      }),
+    );
+    assert.ok(markup.includes('Prompt chung cho cả đội'));
+    assert.ok(markup.includes('{{agent}}') && markup.includes('{{user}}'));
+    assert.ok(markup.includes('Khôi phục mặc định') && markup.includes('Lưu'));
+  } finally {
+    setLocale(prevLocale);
+  }
+
+  // 3. Controller persists savePromptSettings and normalizes default-identical template back to "".
+  const dir = makeTemp('dinoroom-prompt-');
+  const origWs = vscode.mock.workspaceDir;
+  const origSettings = { ...vscode.mock.settings };
+  const context: any = {
+    subscriptions: [],
+    extensionUri: vscode.Uri.file(resolve(__dirname, '..')),
+    globalStorageUri: vscode.Uri.file(join(dir, 'global')),
+    storageUri: vscode.Uri.file(join(dir, 'workspace')),
+    globalState: vscode.memento(),
+    workspaceState: vscode.memento(),
+    secrets: vscode.secretStorage(),
+  };
+  try {
+    vscode.mock.workspaceDir = join(dir, 'ws');
+    mkdirSync(vscode.mock.workspaceDir, { recursive: true });
+    vscode.mock.settings = {
+      'dinoroom.agents.claude.enabled': false,
+      'dinoroom.agents.codex.enabled': false,
+      'dinoroom.agents.gemini.enabled': false,
+    };
+    activate(context);
+    const webview = vscode.fakeWebview();
+    vscode.mock.viewProviders.get('dinoroom.chat').resolveWebviewView({ webview, onDidDispose: () => {} });
+    const last = () => webview.posted.filter((m) => m.type === 'state').at(-1)?.state as ViewState | undefined;
+
+    webview.send({ type: 'savePromptSettings', userTitle: 'Chủ dự án', systemPrompt: 'Custom {{agent}} for {{user}}' });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(vscode.mock.settings['dinoroom.userTitle'], 'Chủ dự án');
+    assert.equal(vscode.mock.settings['dinoroom.systemPrompt'], 'Custom {{agent}} for {{user}}');
+    assert.equal(last()?.promptSettings?.userTitle, 'Chủ dự án');
+    assert.equal(last()?.promptSettings?.systemPrompt, 'Custom {{agent}} for {{user}}');
+
+    // Saving the default template verbatim resets stored systemPrompt to "".
+    const defForTitle = last()!.promptSettings!.defaultSystemPrompt;
+    webview.send({ type: 'savePromptSettings', userTitle: 'Chủ dự án', systemPrompt: defForTitle });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(vscode.mock.settings['dinoroom.systemPrompt'], '');
+  } finally {
+    for (const d of context.subscriptions) d.dispose?.();
+    vscode.mock.workspaceDir = origWs;
+    vscode.mock.settings = origSettings;
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 4. CSS remains 100% --vscode-* tokens (no raw hex/rgba).
+  const css = readFileSync(join(resolve(__dirname, '..'), 'src', 'webview', 'styles.css'), 'utf8');
+  assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(css), false, 'styles.css must not contain raw hex colors');
+  assert.equal(/rgba?\(/i.test(css), false, 'styles.css must not contain raw rgb/rgba colors');
+});
+
+test('Image attachments: store validation & cleanup, CLI adapters, UI SSR, and Marketplace README', async () => {
+  const dir = makeTemp('dinoroom-img-');
+  const root = resolve(__dirname, '..');
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const pngBase64 = pngBytes.toString('base64');
+
+  try {
+    const context: any = {
+      storageUri: vscode.Uri.file(join(dir, 'ws-storage')),
+      globalStorageUri: vscode.Uri.file(join(dir, 'global-storage')),
+      workspaceState: vscode.memento(),
+    };
+    const store = new ConversationStore(context);
+
+    // Reject unsupported MIME, empty data, and oversized payloads; cap count at MAX_IMAGES_PER_MESSAGE.
+    const saved = await store.saveImages('conv-1', [
+      { name: 'bad.svg', mime: 'image/svg+xml' as any, data: pngBase64 },
+      { name: 'empty.png', mime: 'image/png', data: '' },
+      { name: 'huge.png', mime: 'image/png', data: Buffer.alloc(MAX_IMAGE_BYTES + 1).toString('base64') },
+      { name: '../shot1.png', mime: 'image/png', data: pngBase64 },
+      { name: 'shot2.png', mime: 'image/png', data: pngBase64 },
+      { name: 'shot3.png', mime: 'image/png', data: pngBase64 },
+      { name: 'shot4.png', mime: 'image/png', data: pngBase64 },
+      { name: 'shot5.png', mime: 'image/png', data: pngBase64 },
+    ]);
+    assert.equal(saved.length, MAX_IMAGES_PER_MESSAGE);
+    assert.equal(saved[0].name, '.._shot1.png');
+    assert.ok(existsSync(saved[0].path));
+
+    // Persistence strips ephemeral previewUri; remove() deletes attachment directory.
+    const conv: any = {
+      id: 'conv-1',
+      title: 'Images',
+      createdAt: 1,
+      updatedAt: 1,
+      sessions: {},
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          status: 'done',
+          createdAt: 1,
+          parts: [{ type: 'text', text: 'Look at this' }],
+          images: [{ ...saved[0], previewUri: 'vscode-webview://tmp/shot1.png' }],
+        },
+      ],
+    };
+    await store.save(conv);
+    const loaded = await store.load('conv-1');
+    assert.equal(loaded?.messages[0].images?.[0].previewUri, undefined);
+
+    // Adapter checks: Claude stream-json envelope (image before text) + --add-dir, Codex --image, agy --add-dir.
+    const att: ImageAttachment[] = [saved[0]];
+    const claudeSpec = buildClaudeInput('Analyze UI', att);
+    assert.ok(claudeSpec.extraArgs.includes('--input-format'));
+    assert.ok(claudeSpec.extraArgs.includes('stream-json'));
+    assert.ok(claudeSpec.extraArgs.includes('--add-dir'));
+    const envelope = JSON.parse(claudeSpec.stdin.trim());
+    assert.equal(envelope.type, 'user');
+    assert.equal(envelope.message.role, 'user');
+    assert.equal(envelope.message.content[0].type, 'image');
+    assert.equal(envelope.message.content[0].source.type, 'base64');
+    assert.equal(envelope.message.content[0].source.media_type, 'image/png');
+    assert.equal(envelope.message.content[1].type, 'text');
+    assert.ok(envelope.message.content[1].text.includes('Analyze UI'));
+    assert.ok(envelope.message.content[1].text.includes(saved[0].path));
+
+    const codexSpec = buildCodexImageArgs(att);
+    assert.deepEqual(codexSpec.args, ['--image', saved[0].path]);
+    assert.ok(codexSpec.promptNote.includes(saved[0].path));
+
+    const agyDirs = collectAgyImageDirs(att);
+    assert.equal(agyDirs.length, 1);
+    assert.ok(saved[0].path.startsWith(agyDirs[0]));
+
+    // Cleanup removes attachments/<convId>.
+    await store.remove('conv-1');
+    assert.equal(existsSync(saved[0].path), false);
+
+    // SSR checks for Composer attach button and UserMessage image thumbnail.
+    const prevLocale = locale();
+    setLocale('vi');
+    try {
+      const agents: AgentView[] = [
+        { id: 'claude', label: 'Claude', installed: true, enabled: true, busy: false, models: [] },
+        { id: 'codex', label: 'Codex', installed: true, enabled: true, busy: false, models: [] },
+        { id: 'gemini', label: 'Gemini', installed: true, enabled: true, busy: false, models: [] },
+      ];
+      const composerHtml = renderToStaticMarkup(
+        React.createElement(Composer, { prefs: DEFAULT_PREFS, onPrefs: () => {}, agents, running: false, queue: [] }),
+      );
+      assert.ok(composerHtml.includes('attach-button'));
+      assert.ok(composerHtml.includes('type="file"'));
+
+      const userMsgHtml = renderToStaticMarkup(
+        React.createElement(MessageView, {
+          message: {
+            id: 'u1',
+            role: 'user',
+            status: 'done',
+            createdAt: 1,
+            parts: [{ type: 'text', text: 'Xem lỗi' }],
+            images: [{ ...saved[0], previewUri: 'vscode-webview://img/1.png' }],
+          },
+          busy: false,
+          canReview: true,
+          outOfQuota: new Set<'claude' | 'codex' | 'gemini'>(),
+        }),
+      );
+      assert.ok(userMsgHtml.includes('msg-image-thumb'));
+      assert.ok(userMsgHtml.includes('vscode-webview://img/1.png'));
+    } finally {
+      setLocale(prevLocale);
+    }
+
+    // README Marketplace readiness.
+    const readme = readFileSync(join(root, 'README.md'), 'utf8');
+    assert.ok(readme.includes('# DinoRoom'));
+    assert.equal(/harness\./i.test(readme), false, 'README must not mention harness.* settings');
+    assert.equal(readme.includes('README.ru.md'), false, 'README must not have broken README.ru.md link');
+    assert.ok(readme.includes('dinoroom.userTitle') && readme.includes('dinoroom.systemPrompt'));
+    assert.ok(readme.includes('Image Attachments'));
+    assert.ok(readme.includes('TELEGRAM_FEATURE = false'));
+
+    // CSS still has zero raw hex/rgba.
+    const css = readFileSync(join(root, 'src', 'webview', 'styles.css'), 'utf8');
+    assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(css), false, 'styles.css must not contain raw hex colors');
+    assert.equal(/rgba?\(/i.test(css), false, 'styles.css must not contain raw rgb/rgba colors');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

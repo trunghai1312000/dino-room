@@ -45,6 +45,11 @@ export enum ViewColumn {
   Beside = -2,
   One = 1,
 }
+export const ConfigurationTarget = {
+  Global: 1,
+  Workspace: 2,
+  WorkspaceFolder: 3,
+} as const;
 
 /** Test hooks: settings overrides, the registered view provider, opened documents, warnings. */
 export const mock = {
@@ -82,6 +87,9 @@ export const workspace = {
       inspect<T>(k: string) {
         const full = key(k);
         return { key: full, defaultValue: defaults[full] as T, globalValue: mock.settings[full] as T | undefined };
+      },
+      async update(k: string, v: unknown) {
+        mock.settings[key(k)] = v;
       },
     };
   },

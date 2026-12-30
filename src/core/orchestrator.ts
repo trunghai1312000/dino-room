@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { formatReset, t } from '../i18n';
 import { captureTurnBaseline, collectTurnDiffs, type TurnBaseline } from './diff';
 import { parsePlan, parseStatus, stripPlanBlock } from './plan';
-import { prompts } from './prompts';
+import { applyUserTitle, normalizeUserTitle, prompts, renderTeamBrief } from './prompts';
 import type { Logger } from './proc';
 import { truncate } from './proc';
 import { exhaustedUntil, quotaError, quotaExhaustedReset } from './quota';
@@ -20,6 +20,7 @@ import {
   type Conversation,
   type Domain,
   type Exhaustion,
+  type ImageAttachment,
   type MessageKind,
   type PlanTask,
   type Prefs,
@@ -54,6 +55,10 @@ export interface OrchestratorDeps {
   hasQueued: () => boolean;
   /** How many rounds in a row agents may hand the turn to each other by @mention (0 — never). */
   maxHandoffs: () => number;
+  /** Custom shared team prompt template (`""` uses the built-in template). */
+  systemPrompt?: () => string;
+  /** User title used in prompts and transcript labels (default: `"CEO"`). */
+  userTitle?: () => string;
 }
 
 interface DispatchOpts {
@@ -79,6 +84,8 @@ interface DispatchOpts {
   prompt?: string;
   /** If the agent runs out of quota, a colleague (not one of `exclude`) takes the run over. */
   failover?: { prefs: Prefs; exclude?: AgentId[] };
+  /** Optional images attached to this run. */
+  images?: ImageAttachment[];
 }
 
 /** Kinds of work that change the project: whoever takes over checks what the first agent already did. */
@@ -169,10 +176,20 @@ export class Orchestrator {
 
   // ---------- Entry points ----------
 
-  async send(text: string, prefs: Prefs): Promise<void> {
+  async send(text: string, prefs: Prefs, images?: ImageAttachment[]): Promise<void> {
     const conv = this.conversation;
-    const user = this.add({ role: 'user', parts: [{ type: 'text', text }], status: 'done' });
-    if (conv.messages.filter((m) => m.role === 'user').length === 1) conv.title = truncate(text.replace(/\s+/g, ' ').trim(), 60);
+    const trimmed = text.trim();
+    const hasImages = !!images?.length;
+    const user = this.add({
+      role: 'user',
+      parts: trimmed ? [{ type: 'text', text }] : [],
+      images: hasImages ? images : undefined,
+      status: 'done',
+    });
+    if (conv.messages.filter((m) => m.role === 'user').length === 1) {
+      const titleSource = trimmed || (images ?? []).map((i) => i.name).join(', ');
+      conv.title = truncate(titleSource.replace(/\s+/g, ' ').trim(), 60);
+    }
     const userIdx = conv.messages.indexOf(user);
 
     const available = this.deps.available();
@@ -181,27 +198,28 @@ export class Orchestrator {
       return this.settle();
     }
 
-    const mentions = parseMentions(text);
+    const effectiveText = trimmed || (hasImages ? prompts().attachedImagesOnly : '');
+    const mentions = parseMentions(effectiveText);
     const mentioned = mentions.agents.filter((a) => available.includes(a));
     const missing = mentions.agents.filter((a) => !available.includes(a));
     if (missing.length) this.notice(t().notices.unavailable(missing.map((a) => AGENT_LABELS[a]).join(', ')), user.id);
 
     const ctx = this.routeContext(prefs, userIdx);
-    const base = { contextUntil: userIdx - 1, seenAfter: userIdx, replyTo: user.id };
+    const base = { contextUntil: userIdx - 1, seenAfter: userIdx, replyTo: user.id, images: hasImages ? images : undefined };
 
     try {
       if (prefs.mode === 'brainstorm' || mentions.all) {
         const team = mentioned.length >= 2 ? mentioned : this.healthy(available, user.id);
-        await this.brainstorm(text, user, team, prefs);
+        await this.brainstorm(effectiveText, user, team, prefs);
       } else if (prefs.mode === 'team' && mentioned.length !== 1 && available.length >= 2) {
-        await this.teamwork(text, user, mentioned.length >= 2 ? mentioned : this.healthy(available, user.id), prefs);
+        await this.teamwork(effectiveText, user, mentioned.length >= 2 ? mentioned : this.healthy(available, user.id), prefs);
       } else if (mentioned.length) {
         const answers = await Promise.all(
           mentioned.map((agent) =>
             this.dispatch({
               ...base,
-              route: this.deps.router.forAgent(agent, text, ctx, undefined, this.lastTier(agent, userIdx)),
-              task: ceoTask(text, mentioned.length > 1),
+              route: this.deps.router.forAgent(agent, effectiveText, ctx, undefined, this.lastTier(agent, userIdx)),
+              task: ceoTask(effectiveText, mentioned.length > 1, this.userTitle()),
               kind: 'answer',
             }),
           ),
@@ -213,7 +231,7 @@ export class Orchestrator {
         let route: RouteInfo;
         let team = false;
         try {
-          ({ route, team } = await this.deps.router.route(text, ctx, ac.signal));
+          ({ route, team } = await this.deps.router.route(effectiveText, ctx, ac.signal));
         } catch (e) {
           if (ac.signal.aborted) return;
           placeholder.status = 'error';
@@ -223,8 +241,8 @@ export class Orchestrator {
           this.controllers.delete(ac);
         }
         if (placeholder.status === 'stopped') return;
-        if (team) await this.teamwork(text, user, this.healthy(available), prefs, { placeholder, route });
-        else await this.relay([await this.dispatch({ ...base, route, task: ceoTask(text, false), kind: 'answer', message: placeholder, failover: { prefs } })], prefs);
+        if (team) await this.teamwork(effectiveText, user, this.healthy(available), prefs, { placeholder, route });
+        else await this.relay([await this.dispatch({ ...base, route, task: ceoTask(effectiveText, false, this.userTitle()), kind: 'answer', message: placeholder, failover: { prefs } })], prefs);
       }
     } finally {
       this.settle();
@@ -321,7 +339,7 @@ export class Orchestrator {
       if (other) [from, agent] = [agent, other];
     }
     if (!ctx.available.includes(agent)) return;
-    const route = this.deps.router.forAgent(agent, '', ctx, stronger ? bumpTier(current) : current);
+    const route = this.deps.router.forAgent(agent, '', stronger ? { ...ctx, effort: undefined } : ctx, stronger ? bumpTier(current) : current);
     route.reason = from ? t().reasons.takeover(AGENT_LABELS[from]) : stronger ? t().reasons.stronger : t().reasons.retry;
     route.domain = domain;
     if (target.route && (target.kind === 'brainstorm' || target.kind === 'debate' || target.kind === 'review' || target.kind === 'report')) {
@@ -417,6 +435,7 @@ export class Orchestrator {
           contextUntil: userIdx - 1,
           seenAfter: userIdx,
           task: prompts().brainstorm(text),
+          images: user.images,
         }),
       ),
     );
@@ -482,6 +501,7 @@ export class Orchestrator {
       task: prompts().lead(text, this.deps.router.roster(ctx)),
       message: routed?.placeholder,
       failover: { prefs },
+      images: user.images,
     });
     const tasks = this.takePlan(plan, ctx);
     // A colleague may have taken the plan over from a lead out of quota.
@@ -687,6 +707,7 @@ export class Orchestrator {
         task: prompt,
         prompt,
         message: msg,
+        images: this.find(goalId)?.images,
       });
       t.status = taskStatus(msg);
       if (msg.outOfQuota && !signal.aborted) this.reassign(t, prefs, msg);
@@ -826,17 +847,20 @@ export class Orchestrator {
       let session = o.ephemeral ? undefined : conv.sessions[route.agent];
       for (let attempt = 0; attempt < 2; attempt++) {
         const context = o.ephemeral ? '' : this.contextFor(route.agent, session?.seen ?? -1, o.contextUntil, o.excludeIds ?? []);
-        const prompt = context ? `${context}\n\n---\n\n${o.task}` : o.task;
+        const task = applyUserTitle(o.task, this.userTitle());
+        const prompt = context ? `${context}\n\n---\n\n${task}` : task;
         const outcome = await this.deps.adapters[route.agent].run(
           {
             prompt,
             cwd: this.deps.cwd(),
             model: route.model,
             effort: route.effort,
+            effortPinned: route.effortPinned,
             autonomy: route.autonomy,
             sessionId: session?.id,
-            systemPrompt: o.ephemeral ? undefined : teamBrief(route.agent, this.deps.cwd()),
+            systemPrompt: o.ephemeral ? undefined : teamBrief(route.agent, this.deps.cwd(), { systemPrompt: this.deps.systemPrompt?.(), userTitle: this.userTitle() }),
             ephemeral: o.ephemeral,
+            images: o.ephemeral ? undefined : o.images,
           },
           (ev) => this.apply(msg, ev),
           ac.signal,
@@ -993,6 +1017,10 @@ export class Orchestrator {
     this.deps.onChange();
   }
 
+  private userTitle(): string {
+    return normalizeUserTitle(this.deps.userTitle?.());
+  }
+
   /** Chat messages this agent hasn't seen yet, as a compact transcript. */
   private contextFor(agent: AgentId, seen: number, until: number, exclude: string[]): string {
     const msgs = this.conversation.messages;
@@ -1003,7 +1031,7 @@ export class Orchestrator {
       if (exclude.includes(m.id) || m.role === 'system' || m.status !== 'done') continue;
       // The agent's own replies already live in its native session (synthesis runs are ephemeral, so keep those).
       if (m.agent === agent && m.kind !== 'synthesis') continue;
-      const entry = formatForContext(m);
+      const entry = formatForContext(m, this.userTitle());
       if (!entry) continue;
       budget -= entry.length;
       lines.unshift(entry);
@@ -1013,10 +1041,11 @@ export class Orchestrator {
   }
 
   private routeContext(prefs: Prefs, beforeIdx: number): RouteContext {
+    const userLabel = this.userTitle();
     const recent = this.conversation.messages
       .slice(Math.max(0, beforeIdx - 4), beforeIdx)
       .filter((m) => m.status === 'done' && m.role !== 'system')
-      .map((m) => `[${m.role === 'user' ? 'CEO' : AGENT_LABELS[m.agent!]}]: ${truncate(messageText(m).replace(/\s+/g, ' '), 300)}`)
+      .map((m) => `[${m.role === 'user' ? userLabel : AGENT_LABELS[m.agent!]}]: ${truncate(messageText(m).replace(/\s+/g, ' '), 300)}`)
       .join('\n');
     return {
       available: this.deps.available(),
@@ -1027,6 +1056,7 @@ export class Orchestrator {
       recent,
       cwd: this.deps.cwd(),
       models: prefs.models,
+      effort: prefs.effort,
     };
   }
 
@@ -1079,13 +1109,13 @@ export class Orchestrator {
 
 // ---------- Prompts ----------
 
-export function teamBrief(agent: AgentId, cwd: string): string {
+export function teamBrief(agent: AgentId, cwd: string, opts?: { systemPrompt?: string; userTitle?: string }): string {
   const others = AGENT_IDS.filter((a) => a !== agent).map((a) => AGENT_LABELS[a]).join(', ');
-  return prompts().teamBrief(AGENT_LABELS[agent], others, cwd);
+  return renderTeamBrief(AGENT_LABELS[agent], others, cwd, opts);
 }
 
-function ceoTask(text: string, parallel: boolean): string {
-  return `[CEO]: ${text}${parallel ? prompts().parallelNote : ''}`;
+function ceoTask(text: string, parallel: boolean, userTitle = 'CEO'): string {
+  return `[${userTitle}]: ${text}${parallel ? prompts().parallelNote : ''}`;
 }
 
 function handoffTask(from: ChatMessage[]): string {
@@ -1151,12 +1181,12 @@ function clampTier(tier: Tier, min: Tier, max: Tier): Tier {
   return order[i];
 }
 
-function formatForContext(m: ChatMessage): string {
+function formatForContext(m: ChatMessage, userTitle = 'CEO'): string {
   const c = prompts().context;
   const label = AGENT_LABELS[m.agent!];
   const who =
     m.role === 'user'
-      ? 'CEO'
+      ? userTitle
       : m.kind === 'synthesis'
         ? c.synthesis(label)
         : m.kind === 'plan'
@@ -1168,9 +1198,10 @@ function formatForContext(m: ChatMessage): string {
   const tools = m.parts.filter((p): p is ToolPart => p.type === 'tool');
   const edits = tools.filter((p) => /edit|write/i.test(p.name) && p.detail).map((p) => p.detail);
   const actions = edits.length ? c.edited([...new Set(edits)].slice(0, 12).join(', ')) : '';
-  if (!text && !actions) return '';
+  const imgs = m.images?.length ? ` [images: ${m.images.map((i) => i.path).join(', ')}]` : '';
+  if (!text && !actions && !imgs) return '';
   const body = text.length > PER_MESSAGE_CHARS ? `${text.slice(0, PER_MESSAGE_CHARS)}${c.truncated}` : text;
-  return `[${who}]: ${body}${actions}\n`;
+  return `[${who}]: ${body}${actions}${imgs}\n`;
 }
 
 function planForContext(m: ChatMessage): string {

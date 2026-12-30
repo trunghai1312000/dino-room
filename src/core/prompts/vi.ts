@@ -215,6 +215,10 @@ export const vi: Prompts = {
   glitchGemini:
     'Lần chạy trước bị dừng giữa chừng (lỗi gọi tool, ngắt luồng hoặc trả lời rỗng). Hãy tiếp tục từ chỗ dừng dở; đừng làm lại các bước đã xong.',
 
+  attachedImagesOnly: 'Hãy xem và phân tích các hình ảnh đính kèm.',
+  attachedImagesHint: (paths) =>
+    `\n\nHình ảnh đính kèm — hãy mở xem trực tiếp trước khi trả lời:\n${paths.map((p) => `- ${p}`).join('\n')}`,
+
   contextCut: '…[đã cắt bớt phần đầu ngữ cảnh]',
 };
 

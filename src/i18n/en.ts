@@ -60,9 +60,23 @@ export const en = {
 
   header: {
     history: 'Chat history',
+    prompt: 'Shared prompt & title',
     settings: 'Routing and model settings',
     historyEmpty: 'Past discussions will appear here',
     delete: 'Delete',
+  },
+
+  promptEditor: {
+    title: 'Shared team prompt',
+    userTitleLabel: 'Your title',
+    userTitlePlaceholder: 'CEO',
+    systemPromptLabel: 'Shared system instructions',
+    placeholdersHint: 'Placeholders:',
+    newSessionNote: 'Changes apply to new chats or agents without a session in the current chat.',
+    save: 'Save',
+    reset: 'Reset to default',
+    cancel: 'Cancel',
+    customizedBadge: 'custom',
   },
 
   empty: {
@@ -122,6 +136,12 @@ export const en = {
     stopAll: 'Stop everyone (Esc)',
     queue: 'Add to the queue (Enter)',
     send: 'Send (Enter)',
+    attachImage: 'Attach image (PNG, JPEG, WebP, GIF)',
+    removeImage: 'Remove image',
+    imageTooLarge: 'Image exceeds 8 MB.',
+    imageUnsupported: 'Only PNG, JPEG, WebP, or GIF images are supported.',
+    imageLimit: 'Up to 4 images per message.',
+    imagesQueued: (n: number) => `${n} ${n === 1 ? 'image' : 'images'}`,
     mode: 'Mode',
     autopilot: 'Autopilot',
     autopilotOn:
@@ -131,6 +151,14 @@ export const en = {
     teamLeadAuto: { label: 'Auto', title: 'Automatically pick the best available planner as team lead' },
     teamLeadFallbackHint: (status: string) => `${status} — will auto-pick instead`,
     profile: 'Limit usage',
+    effort: 'Effort',
+    efforts: {
+      auto: { label: 'Auto', title: 'Pick reasoning effort from task tier and limit usage profile' },
+      low: { label: 'Low', title: 'low — fast and light on quota; Gemini selects the -low variant' },
+      medium: { label: 'Medium', title: 'medium — balanced speed and depth; Gemini selects the -medium variant' },
+      high: { label: 'High', title: 'high — deeper reasoning; Gemini selects the -high variant' },
+      xhigh: { label: 'XHigh', title: 'xhigh — maximum reasoning for hard tasks (ignored if the model lacks it, e.g. Orchestrator)' },
+    },
     access: 'What agents may do in the project',
   },
 

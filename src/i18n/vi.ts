@@ -56,9 +56,23 @@ export const vi: Strings = {
 
   header: {
     history: 'Lịch sử chat',
+    prompt: 'Prompt chung & danh xưng',
     settings: 'Cài đặt điều phối & model',
     historyEmpty: 'Các cuộc trao đổi cũ sẽ hiện ở đây',
     delete: 'Xoá',
+  },
+
+  promptEditor: {
+    title: 'Prompt chung cho cả đội',
+    userTitleLabel: 'Danh xưng của bạn',
+    userTitlePlaceholder: 'CEO',
+    systemPromptLabel: 'Hướng dẫn hệ thống chung',
+    placeholdersHint: 'Biến hỗ trợ:',
+    newSessionNote: 'Thay đổi áp dụng khi bắt đầu chat mới hoặc agent chưa có phiên trong chat hiện tại.',
+    save: 'Lưu',
+    reset: 'Khôi phục mặc định',
+    cancel: 'Huỷ',
+    customizedBadge: 'tuỳ chỉnh',
   },
 
   empty: {
@@ -118,6 +132,12 @@ export const vi: Strings = {
     stopAll: 'Dừng tất cả (Esc)',
     queue: 'Thêm vào hàng chờ (Enter)',
     send: 'Gửi (Enter)',
+    attachImage: 'Đính kèm ảnh (PNG, JPEG, WebP, GIF)',
+    removeImage: 'Xoá ảnh',
+    imageTooLarge: 'Ảnh vượt quá 8 MB.',
+    imageUnsupported: 'Chỉ hỗ trợ PNG, JPEG, WebP hoặc GIF.',
+    imageLimit: 'Tối đa 4 ảnh mỗi tin nhắn.',
+    imagesQueued: (n: number) => `${n} ảnh`,
     mode: 'Chế độ',
     autopilot: 'Tự chạy',
     autopilotOn:
@@ -127,6 +147,14 @@ export const vi: Strings = {
     teamLeadAuto: { label: 'Tự chọn', title: 'Tự chọn agent phù hợp nhất làm trưởng nhóm' },
     teamLeadFallbackHint: (status) => `${status} — sẽ tự chọn như cũ`,
     profile: 'Mức chi',
+    effort: 'Suy luận',
+    efforts: {
+      auto: { label: 'Tự động', title: 'Chọn mức suy luận theo độ khó và Mức chi' },
+      low: { label: 'Thấp', title: 'low — nhanh, ít tốn hạn mức; Gemini chọn biến thể -low' },
+      medium: { label: 'Vừa', title: 'medium — cân bằng tốc độ và độ kỹ; Gemini chọn biến thể -medium' },
+      high: { label: 'Cao', title: 'high — suy luận sâu hơn; Gemini chọn biến thể -high' },
+      xhigh: { label: 'Rất cao', title: 'xhigh — suy luận tối đa cho bài khó (bỏ qua nếu model không hỗ trợ như Orchestrator)' },
+    },
     access: 'Quyền truy cập',
   },
 

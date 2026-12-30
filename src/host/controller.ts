@@ -16,9 +16,12 @@ import {
   type AgentStatus,
   type Conversation,
   type Exhaustion,
+  type ImageAttachment,
   type Prefs,
+  type PromptSettings,
   type ViewState,
 } from '../core/types';
+import { defaultSystemPromptTemplate, normalizeUserTitle } from '../core/prompts';
 import { locale, resolveLocale, setLocale, t } from '../i18n';
 import type { ToHost, ToWebview } from '../protocol';
 import { ConversationStore } from './store';
@@ -26,7 +29,7 @@ import { renderHtml } from './html';
 import { TelegramService } from './telegram/service';
 import { TELEGRAM_FEATURE } from './telegram/feature';
 
-export const DEFAULT_PREFS: Prefs = { mode: 'auto', profile: 'balanced', autonomy: 'readonly', autopilot: false, teamLead: 'auto' };
+export const DEFAULT_PREFS: Prefs = { mode: 'auto', profile: 'balanced', autonomy: 'readonly', autopilot: false, teamLead: 'auto', effort: 'auto' };
 /** Messages that start CLI runs; ignored in Restricted Mode. */
 const RUNS_AGENTS = new Set<ToHost['type']>(['send', 'review', 'fix', 'rerun', 'debate', 'continueTeam']);
 /** Quotas go stale when the CLIs are also used outside DinoRoom, so they are re-read now and then (no model calls). */
@@ -47,7 +50,7 @@ export class Controller implements vscode.Disposable {
   private limitsReadAt: Partial<Record<AgentId, number>> = {};
   private readonly pollTimer: NodeJS.Timeout;
   private prefs: Prefs;
-  private queue: { text: string; prefs: Prefs }[] = [];
+  private queue: { text: string; prefs: Prefs; images?: ImageAttachment[] }[] = [];
   private panel?: vscode.WebviewPanel;
   readonly telegram: TelegramService;
   private emitTimer?: NodeJS.Timeout;
@@ -92,6 +95,8 @@ export class Controller implements vscode.Disposable {
       onSettled: (conv) => this.onSettled(conv),
       maxIterations: () => vscode.workspace.getConfiguration('dinoroom').get<number>('team.maxIterations', 5),
       maxHandoffs: () => vscode.workspace.getConfiguration('dinoroom').get<number>('team.maxHandoffs', 6),
+      systemPrompt: () => vscode.workspace.getConfiguration('dinoroom').get<string>('systemPrompt', ''),
+      userTitle: () => vscode.workspace.getConfiguration('dinoroom').get<string>('userTitle', 'CEO'),
       hasQueued: () => this.queue.length > 0,
     });
 
@@ -182,7 +187,10 @@ export class Controller implements vscode.Disposable {
   // ---------- Webviews ----------
 
   attach(webview: vscode.Webview): vscode.Disposable {
-    webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'dist')] };
+    webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'dist'), this.store.attachmentsRoot],
+    };
     webview.html = renderHtml(webview, this.context.extensionUri, locale());
     this.webviews.add(webview);
     const sub = webview.onDidReceiveMessage((m: ToHost) => this.handle(m).catch((e) => this.log.error(`handler: ${String(e)}`)));
@@ -218,14 +226,16 @@ export class Controller implements vscode.Disposable {
       case 'ready':
         void this.refreshLimits();
         return this.emit();
-      case 'send':
+      case 'send': {
         this.setPrefs(m.prefs);
-        if (!m.text.trim()) return;
+        const images = m.images?.length ? await this.store.saveImages(this.orch.conversation.id, m.images) : [];
+        if (!m.text.trim() && !images.length) return;
         if (this.orch.running) {
-          this.queue.push({ text: m.text, prefs: m.prefs });
+          this.queue.push({ text: m.text, prefs: m.prefs, images: images.length ? images : undefined });
           return this.scheduleEmit();
         }
-        return this.orch.send(m.text, m.prefs);
+        return this.orch.send(m.text, m.prefs, images.length ? images : undefined);
+      }
       case 'stop':
         this.queue = [];
         return this.orch.stop();
@@ -267,6 +277,16 @@ export class Controller implements vscode.Disposable {
         return;
       case 'copy':
         return vscode.env.clipboard.writeText(m.text);
+      case 'savePromptSettings': {
+        const cfg = vscode.workspace.getConfiguration('dinoroom');
+        const userTitle = normalizeUserTitle(m.userTitle);
+        const trimmed = m.systemPrompt.trim();
+        const def = defaultSystemPromptTemplate(userTitle).trim();
+        const systemPrompt = !trimmed || trimmed === def ? '' : trimmed;
+        await cfg.update('userTitle', userTitle, vscode.ConfigurationTarget.Global);
+        await cfg.update('systemPrompt', systemPrompt, vscode.ConfigurationTarget.Global);
+        return this.scheduleEmit();
+      }
       case 'command':
         if (m.command === 'settings') await vscode.commands.executeCommand('workbench.action.openSettings', '@ext:dinosaur13.dinoroom');
         if (m.command === 'refresh') await this.refreshAgents();
@@ -289,8 +309,25 @@ export class Controller implements vscode.Disposable {
   }
 
   private emit(): void {
-    const msg: ToWebview = { type: 'state', state: this.viewState() };
-    for (const w of this.webviews) void w.postMessage(msg);
+    const base = this.viewState();
+    for (const w of this.webviews) {
+      const conversation = {
+        ...base.conversation,
+        messages: base.conversation.messages.map((m) =>
+          m.images?.length
+            ? {
+                ...m,
+                images: m.images.map((img) => ({
+                  ...img,
+                  previewUri: w.asWebviewUri(vscode.Uri.file(img.path)).toString(),
+                })),
+              }
+            : m,
+        ),
+      };
+      const msg: ToWebview = { type: 'state', state: { ...base, conversation } };
+      void w.postMessage(msg);
+    }
     this.telegram.notify();
   }
 
@@ -317,6 +354,18 @@ export class Controller implements vscode.Disposable {
       trusted: vscode.workspace.isTrusted,
       locale: locale(),
       telegram: this.telegram.view(),
+      promptSettings: this.promptSettings(),
+    };
+  }
+
+  private promptSettings(): PromptSettings {
+    const cfg = vscode.workspace.getConfiguration('dinoroom');
+    const userTitle = normalizeUserTitle(cfg.get<string>('userTitle', 'CEO'));
+    const systemPrompt = cfg.get<string>('systemPrompt', '') ?? '';
+    return {
+      systemPrompt,
+      userTitle,
+      defaultSystemPrompt: defaultSystemPromptTemplate(userTitle),
     };
   }
 
@@ -327,7 +376,7 @@ export class Controller implements vscode.Disposable {
     this.saveTimer = setTimeout(() => void this.store.save(conv).then(() => this.scheduleEmit()), 300);
     if (!this.orch.running && this.queue.length) {
       const next = this.queue.shift()!;
-      void this.orch.send(next.text, next.prefs);
+      void this.orch.send(next.text, next.prefs, next.images);
     }
   }
 

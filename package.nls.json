@@ -28,5 +28,7 @@
   "config.routing.classifier.heuristic": "Text heuristics only, no extra calls.",
   "config.routing.affinity": "Agent preference order per task area. The first one is the main candidate.",
   "config.models": "Which model and effort each complexity level uses. An empty model means the agent's default model.",
-  "config.strengths": "What each agent is good at: a hint for the router and the lead. Agents not listed here get a built-in description in the interface language."
+  "config.strengths": "What each agent is good at: a hint for the router and the lead. Agents not listed here get a built-in description in the interface language.",
+  "config.userTitle": "How agents address you in prompts and chat labels (default: CEO).",
+  "config.systemPrompt": "Custom shared team prompt. Leave empty to use the built-in template. Supports `{{agent}}`, `{{others}}`, `{{cwd}}`, and `{{user}}`. Applies to new sessions."
 }

@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { relative, isAbsolute } from 'node:path';
+import { dirname, relative, isAbsolute } from 'node:path';
 import { t } from '../../i18n';
 import { prompts } from '../prompts';
-import type { AgentAdapter, AgentEvent, AgentLimits, AgentStatus, LimitWindow, RunOutcome, RunRequest, Usage } from '../types';
+import type { AgentAdapter, AgentEvent, AgentLimits, AgentStatus, ImageAttachment, LimitWindow, RunOutcome, RunRequest, Usage } from '../types';
 import { type Logger, nullLogger, resolveBinary, runJsonl, runText, truncate, tryParseJson } from '../proc';
 import { localTime } from '../quota';
 
@@ -62,9 +63,11 @@ export class ClaudeAdapter implements AgentAdapter {
       args.push('--permission-mode', 'bypassPermissions');
     }
 
-    const prompt = req.autonomy === 'readonly' && !req.ephemeral ? req.prompt + readonlyHint(chrome) : req.prompt;
+    const rawPrompt = req.autonomy === 'readonly' && !req.ephemeral ? req.prompt + readonlyHint(chrome) : req.prompt;
+    const { extraArgs, stdin } = buildClaudeInput(rawPrompt, req.ephemeral ? undefined : req.images);
+    args.push(...extraArgs);
     const state = new StreamState(req.cwd, onEvent);
-    const res = await runJsonl(path, args, { cwd: req.cwd, stdin: prompt, signal, log: this.log }, (line) =>
+    const res = await runJsonl(path, args, { cwd: req.cwd, stdin, signal, log: this.log }, (line) =>
       state.handle(tryParseJson(line)),
     );
 
@@ -275,4 +278,44 @@ export function shortPath(p: string, cwd: string): string {
 
 function lastLines(s: string): string {
   return s.trim().split('\n').slice(-3).join('\n');
+}
+
+/**
+ * Encodes attached images as Claude Code `stream-json` user content blocks (image blocks before text)
+ * so Claude sees them directly even in read-only mode. Falls back to plain stdin if no image is readable.
+ */
+export function buildClaudeInput(
+  prompt: string,
+  images?: readonly ImageAttachment[],
+): { extraArgs: string[]; stdin: string } {
+  if (!images?.length) return { extraArgs: [], stdin: prompt };
+  const imageBlocks: { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }[] = [];
+  const dirs = new Set<string>();
+  const readablePaths: string[] = [];
+  for (const img of images) {
+    try {
+      const data = readFileSync(img.path).toString('base64');
+      if (!data) continue;
+      imageBlocks.push({
+        type: 'image',
+        source: { type: 'base64', media_type: img.mime, data },
+      });
+      dirs.add(dirname(img.path));
+      readablePaths.push(img.path);
+    } catch {
+      /* file missing or unreadable */
+    }
+  }
+  if (!imageBlocks.length) return { extraArgs: [], stdin: prompt };
+  const text = `${prompt}${prompts().attachedImagesHint(readablePaths)}`;
+  const envelope = {
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [...imageBlocks, { type: 'text', text }],
+    },
+  };
+  const extraArgs = ['--input-format', 'stream-json'];
+  for (const dir of dirs) extraArgs.push('--add-dir', dir);
+  return { extraArgs, stdin: `${JSON.stringify(envelope)}\n` };
 }

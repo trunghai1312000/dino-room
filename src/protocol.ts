@@ -1,9 +1,9 @@
-import type { AgentId, Prefs, ViewState } from './core/types';
+import type { AgentId, ImageUpload, Prefs, ViewState } from './core/types';
 
 /** Webview → extension host. */
 export type ToHost =
   | { type: 'ready' }
-  | { type: 'send'; text: string; prefs: Prefs }
+  | { type: 'send'; text: string; prefs: Prefs; images?: ImageUpload[] }
   | { type: 'stop' }
   | { type: 'prefs'; prefs: Prefs }
   | { type: 'newChat' }
@@ -20,6 +20,7 @@ export type ToHost =
   | { type: 'openFile'; path: string }
   | { type: 'openLink'; url: string }
   | { type: 'copy'; text: string }
+  | { type: 'savePromptSettings'; systemPrompt: string; userTitle: string }
   | { type: 'command'; command: 'settings' | 'refresh' | 'limits' | 'log' | 'trust' | 'telegram' | 'openFolder' };
 
 /** Extension host → webview. */

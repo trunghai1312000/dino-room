@@ -63,10 +63,33 @@ export function MessageView({ message, busy, canReview, outOfQuota }: Props) {
 }
 
 function UserMessage({ message }: { message: ChatMessage }) {
+  const text = messageText(message);
   return (
     <div className="msg user">
       <div className="bubble">
-        <Markdown text={messageText(message)} />
+        {message.images && message.images.length > 0 && (
+          <div className="msg-images">
+            {message.images.map((img) => (
+              <button
+                key={img.id}
+                type="button"
+                className={img.previewUri ? 'msg-image-thumb' : 'msg-image-fallback'}
+                title={img.name}
+                onClick={() => post({ type: 'openFile', path: img.path })}
+              >
+                {img.previewUri ? (
+                  <img src={img.previewUri} alt={img.name} />
+                ) : (
+                  <>
+                    <i className="codicon codicon-file-media" aria-hidden="true" />
+                    <span>{img.name}</span>
+                  </>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+        {text && <Markdown text={text} />}
       </div>
     </div>
   );

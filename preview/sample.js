@@ -165,11 +165,16 @@ function sampleState(empty) {
     ],
     running: !empty,
     queue: empty ? [] : ['Потом обнови README: раздел про мониторинг'],
-    prefs: { mode: teamMode ? 'team' : 'auto', profile: 'balanced', autonomy: 'auto', autopilot: true, teamLead: 'auto', models: quota ? {} : { gemini: 'gemini-3.8-flash-high' } },
+    prefs: { mode: teamMode ? 'team' : 'auto', profile: 'balanced', autonomy: 'auto', autopilot: true, teamLead: 'auto', effort: 'auto', models: quota ? {} : { gemini: 'gemini-3.8-flash-high' } },
     workspace: 'my-service',
     trusted: !new URLSearchParams(location.search).has('untrusted'),
     // Default to Vietnamese; ?lang=en or ?lang=ru switches the UI.
     locale: ['en', 'ru', 'vi'].includes(new URLSearchParams(location.search).get('lang')) ? new URLSearchParams(location.search).get('lang') : 'vi',
     telegram: { state: 'on', bot: 'my_dinoroom_bot' },
+    promptSettings: {
+      systemPrompt: '',
+      userTitle: 'CEO',
+      defaultSystemPrompt: 'Bạn là {{agent}}, thành viên đội AI. Người dùng là {{user}}.\nĐồng đội: {{others}}.\nThư mục: {{cwd}}',
+    },
   };
 }

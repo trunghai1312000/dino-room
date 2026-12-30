@@ -2,7 +2,8 @@ import { open, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { t } from '../../i18n';
-import type { AgentAdapter, AgentEvent, AgentLimits, AgentStatus, LimitWindow, RunOutcome, RunRequest, Usage } from '../types';
+import { prompts } from '../prompts';
+import type { AgentAdapter, AgentEvent, AgentLimits, AgentStatus, ImageAttachment, LimitWindow, RunOutcome, RunRequest, Usage } from '../types';
 import { type Logger, nullLogger, resolveBinary, runJsonl, runText, truncate, tryParseJson } from '../proc';
 import { shortPath } from './claude';
 
@@ -52,10 +53,13 @@ export class CodexAdapter implements AgentAdapter {
       await writeFile(schemaFile, JSON.stringify(req.jsonSchema));
       args.push('--output-schema', schemaFile);
     }
+    const imgSpec = req.ephemeral ? { args: [], promptNote: '' } : buildCodexImageArgs(req.images);
+    args.push(...imgSpec.args);
     args.push('-');
 
     // Codex has no "append system prompt" flag: new threads get the brief inline.
-    const prompt = !req.sessionId && req.systemPrompt ? `${req.systemPrompt}\n\n---\n\n${req.prompt}` : req.prompt;
+    const basePrompt = !req.sessionId && req.systemPrompt ? `${req.systemPrompt}\n\n---\n\n${req.prompt}` : req.prompt;
+    const prompt = basePrompt + imgSpec.promptNote;
 
     const state = new CodexStream(req.cwd, onEvent);
     try {
@@ -102,6 +106,18 @@ export function parseCodexModels(cache: any): string[] {
     .filter((m) => typeof m?.slug === 'string' && m.visibility !== 'hide')
     .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99))
     .map((m) => m.slug);
+}
+
+/** Builds official `codex exec --image <path>` flags plus a fallback path note for resumed threads. */
+export function buildCodexImageArgs(images?: readonly ImageAttachment[]): { args: string[]; promptNote: string } {
+  if (!images?.length) return { args: [], promptNote: '' };
+  const args: string[] = [];
+  const paths: string[] = [];
+  for (const img of images) {
+    args.push('--image', img.path);
+    paths.push(img.path);
+  }
+  return { args, promptNote: prompts().attachedImagesHint(paths) };
 }
 
 class CodexStream {

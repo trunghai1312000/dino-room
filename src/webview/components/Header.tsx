@@ -6,6 +6,7 @@ import { formatReset, t } from '../../i18n';
 import { compactQuota, cx, limitLevel, limitsTooltip, liveWindow, relativeTime } from '../util';
 import { post } from '../vscode';
 import { AgentAvatar } from './AgentAvatar';
+import { PromptEditor } from './PromptEditor';
 
 interface Props {
   state: ViewState;
@@ -15,15 +16,27 @@ interface Props {
 
 export function Header({ state, prefs, onPrefs }: Props) {
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [promptOpen, setPromptOpen] = useState(false);
   const { conversation, history } = state;
   const hasMessages = conversation.messages.length > 0;
   const s = t();
+  const promptCustom = !!(
+    state.promptSettings &&
+    (state.promptSettings.systemPrompt.trim() || (state.promptSettings.userTitle && state.promptSettings.userTitle !== 'CEO'))
+  );
 
   return (
     <header className="header">
       <div className="bar-inner">
       <div className="header-row">
-        <button className="title-button" onClick={() => setHistoryOpen((v) => !v)} title={s.header.history}>
+        <button
+          className="title-button"
+          onClick={() => {
+            setPromptOpen(false);
+            setHistoryOpen((v) => !v);
+          }}
+          title={s.header.history}
+        >
           <span className="title-text">{hasMessages ? conversation.title : s.newChat}</span>
           <i className={cx('codicon', historyOpen ? 'codicon-chevron-up' : 'codicon-chevron-down')} />
         </button>
@@ -32,6 +45,20 @@ export function Header({ state, prefs, onPrefs }: Props) {
         <button className="icon-button" title={s.newChat} onClick={() => post({ type: 'newChat' })}>
           <i className="codicon codicon-add" />
         </button>
+        {state.promptSettings && (
+          <button
+            type="button"
+            className={cx('icon-button', 'prompt-trigger', promptCustom && 'active')}
+            title={s.header.prompt}
+            aria-expanded={promptOpen}
+            onClick={() => {
+              setHistoryOpen(false);
+              setPromptOpen((v) => !v);
+            }}
+          >
+            <i className="codicon codicon-note" />
+          </button>
+        )}
         <button className="icon-button" title={s.header.settings} onClick={() => post({ type: 'command', command: 'settings' })}>
           <i className="codicon codicon-settings-gear" />
         </button>
@@ -54,6 +81,9 @@ export function Header({ state, prefs, onPrefs }: Props) {
           currentId={conversation.id}
           onClose={() => setHistoryOpen(false)}
         />
+      )}
+      {promptOpen && state.promptSettings && (
+        <PromptEditor settings={state.promptSettings} onClose={() => setPromptOpen(false)} />
       )}
       </div>
     </header>

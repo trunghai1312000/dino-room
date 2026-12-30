@@ -339,6 +339,16 @@
           "type": "object",
           "description": "%config.strengths%",
           "default": {}
+        },
+        "dinoroom.userTitle": {
+          "type": "string",
+          "default": "CEO",
+          "description": "%config.userTitle%"
+        },
+        "dinoroom.systemPrompt": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "%config.systemPrompt%"
         }
       }
     }
