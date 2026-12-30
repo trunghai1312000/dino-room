@@ -143,6 +143,98 @@ function sampleState(empty) {
     messages.push({ id: 'gn', role: 'system', kind: 'notice', status: 'done', createdAt: at(10.3), parts: [text('«Быстрые линейки и привязка к направляющим»: у Gemini кончился лимит (сброс 1 нояб., 21:05) — задачу берёт Claude.')] });
   }
 
+  // ?showcase=chat | ?showcase=team: clean English presets for README/Marketplace screenshots.
+  const showcase = new URLSearchParams(location.search).get('showcase');
+  if (showcase === 'chat' || showcase === 'team') {
+    const scChat = [
+      { id: 'su1', role: 'user', status: 'done', createdAt: at(0), parts: [text('Add a GET /health endpoint with version status and tests')] },
+      {
+        id: 'sa1', role: 'agent', agent: 'codex', kind: 'answer', replyTo: 'su1', status: 'done', createdAt: at(0.1), endedAt: at(0.8),
+        route: { agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium', tier: 'standard', domain: 'code', autonomy: 'auto', via: 'llm', reason: 'backend endpoint and unit test' },
+        usage: { input: 34200, output: 1480, cached: 21000 },
+        diffs: [
+          {
+            path: 'src/routes/health.ts',
+            before: "import { Router } from 'express';\n\nexport const router = Router();\n",
+            after: "import { Router } from 'express';\n\nexport const router = Router();\n\nrouter.get('/health', (_req, res) => {\n  res.setHeader('Cache-Control', 'no-store');\n  res.json({ status: 'ok', version: '0.1.2' });\n});\n",
+            added: 5,
+            removed: 0,
+          },
+        ],
+        parts: [
+          tool('st1', 'Edit', 'src/routes/health.ts'),
+          tool('st2', 'Shell', 'npm test -- health'),
+          text('Added `GET /health` with `Cache-Control: no-store` and verified all 3 unit tests pass.'),
+        ],
+      },
+      {
+        id: 'sr1', role: 'agent', agent: 'claude', kind: 'review', replyTo: 'sa1', status: 'done', createdAt: at(1), endedAt: at(1.4),
+        route: { agent: 'claude', model: 'sonnet', resolvedModel: 'claude-sonnet-5-5', effort: 'medium', tier: 'standard', domain: 'code', autonomy: 'readonly', via: 'system', reason: 'cross-vendor review of Codex output' },
+        usage: { input: 18400, output: 410 },
+        parts: [
+          text('Looks clean. Consider a separate `/health/ready` probe if DB checks are added later.'),
+        ],
+      },
+      {
+        id: 'sg1', role: 'agent', agent: 'gemini', kind: 'answer', replyTo: 'su1', status: 'streaming', createdAt: Date.now() - 18_000,
+        route: { agent: 'gemini', model: 'gemini-4-neon-medium', effort: 'medium', tier: 'standard', domain: 'research', autonomy: 'readonly', via: 'mention', reason: 'monitoring best practices' },
+        parts: [text('Checking OpenTelemetry synthetic probe conventions for `/health`…')],
+      },
+    ];
+    const scPlan = [
+      { id: 'pt1', title: 'Express /health & /ready API', agent: 'codex', domain: 'code', tier: 'hard', scope: 'src/routes/', dependsOn: [], status: 'done', messageId: 'sk1', task: '' },
+      { id: 'pt2', title: 'Status card UI mockup & states', agent: 'gemini', domain: 'design', tier: 'standard', scope: 'design/', dependsOn: [], status: 'running', startedAt: Date.now() - 34_000, messageId: 'sk2', task: '' },
+      { id: 'pt3', title: 'Integration tests & CI workflow', agent: 'codex', domain: 'code', tier: 'standard', scope: 'test/, .github/', dependsOn: ['pt1'], status: 'running', startedAt: Date.now() - 19_000, messageId: 'sk3', task: '' },
+      { id: 'pt4', title: 'Dashboard view wired to /health', agent: 'claude', domain: 'frontend', tier: 'standard', scope: 'src/ui/', dependsOn: ['pt1', 'pt2'], status: 'pending', task: '' },
+    ];
+    const scTeam = [
+      { id: 'stu1', role: 'user', status: 'done', createdAt: at(0), parts: [text('Build a service health dashboard with API, UI, and CI checks')] },
+      {
+        id: 'stp1', role: 'agent', agent: 'claude', kind: 'plan', replyTo: 'stu1', status: 'done', createdAt: at(0.1), endedAt: at(0.6), plan: scPlan,
+        route: { agent: 'claude', model: 'sonnet', resolvedModel: 'claude-sonnet-5-5', effort: 'medium', tier: 'hard', domain: 'planning', autonomy: 'readonly', via: 'llm', reason: 'team plan across backend, design, frontend' },
+        usage: { input: 28900, output: 1120 },
+        parts: [text('Splitting into non-overlapping scopes: **Codex** handles API & CI, **Gemini** owns UI states, and I will wire the dashboard once ready.')],
+      },
+      {
+        id: 'sk1', role: 'agent', agent: 'codex', kind: 'task', replyTo: 'stp1', taskId: 'pt1', subtitle: '1/4 · Express /health & /ready API', status: 'done', createdAt: at(0.7), endedAt: at(2.1),
+        route: { agent: 'codex', model: 'gpt-6.1-sol', effort: 'high', tier: 'hard', domain: 'code', autonomy: 'auto', via: 'system', reason: 'task 1/4 from Claude plan' },
+        usage: { input: 61200, output: 2840 },
+        parts: [tool('sx1', 'Edit', 'src/routes/health.ts'), tool('sx2', 'Shell', 'npm test -- health'), text('Done: `/health` and `/health/ready` added with passing unit tests.')],
+      },
+      {
+        id: 'sk2', role: 'agent', agent: 'gemini', kind: 'task', replyTo: 'stp1', taskId: 'pt2', subtitle: '2/4 · Status card UI mockup & states', status: 'streaming', createdAt: Date.now() - 34_000,
+        route: { agent: 'gemini', model: 'gemini-4-neon-medium', effort: 'medium', tier: 'standard', domain: 'design', autonomy: 'auto', via: 'system', reason: 'task 2/4 from Claude plan' },
+        parts: [tool('sgx1', 'write_file', 'design/status-card.svg', 'running')],
+      },
+    ];
+    const chosen = showcase === 'team' ? scTeam : scChat;
+    const reqLang = new URLSearchParams(location.search).get('lang');
+    return {
+      conversation: { id: 'sc1', title: showcase === 'team' ? 'Service health dashboard' : 'GET /health endpoint', createdAt: t0, updatedAt: Date.now(), messages: chosen, sessions: {} },
+      history: [
+        { id: 'sc1', title: showcase === 'team' ? 'Service health dashboard' : 'GET /health endpoint', updatedAt: Date.now() - 60_000 },
+        { id: 'sc0', title: 'Auth token rotation audit', updatedAt: Date.now() - 5 * 3600_000 },
+      ],
+      agents: [
+        { id: 'claude', label: 'Claude', installed: true, enabled: true, version: '2.1.302', busy: false, models: ['haiku', 'sonnet', 'opus'], limits: { fiveHour: { usedPercent: 28, resetsAt: reset5h }, weekly: { usedPercent: 14, resetsAt: resetWeek }, updatedAt: Date.now() } },
+        { id: 'codex', label: 'Codex', installed: true, enabled: true, version: '0.163.0', busy: showcase === 'team', models: ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-luna'], limits: { fiveHour: null, weekly: { usedPercent: 32, resetsAt: resetWeek }, updatedAt: Date.now() } },
+        { id: 'gemini', label: 'Gemini', installed: true, enabled: true, version: '1.4.2', busy: true, models: ['gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-helium-low'], limits: { fiveHour: { usedPercent: 19, resetsAt: reset5h }, weekly: { usedPercent: 8, resetsAt: resetWeek }, updatedAt: Date.now() } },
+      ],
+      running: true,
+      queue: [],
+      prefs: { mode: showcase === 'team' ? 'team' : 'auto', profile: 'balanced', autonomy: 'auto', autopilot: false, teamLead: 'claude', effort: 'auto', models: {} },
+      workspace: 'api-service',
+      trusted: true,
+      locale: ['en', 'ru', 'vi'].includes(reqLang) ? reqLang : 'en',
+      telegram: { state: 'off' },
+      promptSettings: {
+        systemPrompt: '',
+        userTitle: 'CEO',
+        defaultSystemPrompt: 'You are {{agent}}, part of an AI engineering team working for {{user}}.\nTeammates: {{others}}.\nWorkspace: {{cwd}}',
+      },
+    };
+  }
+
   return {
     conversation: { id: 'c1', title: empty ? 'Новый чат' : 'Healthcheck и мониторинг', createdAt: t0, updatedAt: Date.now(), messages: empty ? [] : messages, sessions: {} },
     history: [

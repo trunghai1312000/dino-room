@@ -6,6 +6,8 @@
 !CHANGELOG.md
 !media/icon.svg
 !media/icon.png
+!media/screenshot-chat-dark.png
+!media/screenshot-team-light.png
 !dist/extension.js
 !dist/webview.js
 !dist/webview.css

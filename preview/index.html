@@ -30,6 +30,23 @@
     // ?menu=gemini: open that agent card's menu.
     const menu = params.get('menu');
     if (menu) setTimeout(() => document.querySelector(`.agent-card.agent-${menu} .agent-card-face`)?.click(), 300);
+    // ?expandDiff=1: expand the first collapsible Code Diff card for screenshots.
+    if (params.get('expandDiff') === '1') {
+      setTimeout(() => {
+        document.querySelector('.diff-summary')?.click();
+        setTimeout(() => {
+          const list = document.querySelector('.messages');
+          if (list) list.scrollTop = 0;
+        }, 120);
+      }, 400);
+    }
+    // ?scrollTop=0: scroll message list to top so plan cards and prompts stay framed.
+    if (params.get('scrollTop') === '0') {
+      setTimeout(() => {
+        const list = document.querySelector('.messages');
+        if (list) list.scrollTop = 0;
+      }, 450);
+    }
   </script>
 </body>
 
